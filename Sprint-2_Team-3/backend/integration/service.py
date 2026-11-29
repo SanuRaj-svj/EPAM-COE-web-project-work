@@ -15,13 +15,25 @@ from typing import Any
 
 from dotenv import load_dotenv
 
+
+from pathlib import Path
+import sys
+
+# Team 3 root directory
 ROOT = Path(__file__).resolve().parents[2]
+
+# Main project directory
+PROJECT_ROOT = ROOT.parent
+
+# Team directories
 TEAM3_DIR = ROOT / "Team-3_M2,M3,M4"
-TEAM2_DIR = ROOT / "sprint-2-team2"
-if str(TEAM3_DIR) not in sys.path:
-    sys.path.insert(0, str(TEAM3_DIR))
-if str(TEAM2_DIR) not in sys.path:
-    sys.path.insert(0, str(TEAM2_DIR))
+TEAM1_DIR = PROJECT_ROOT / "sprint-2-team1"
+TEAM2_DIR = PROJECT_ROOT / "sprint-2-team2"
+
+# Add team directories to Python import path
+for directory in [TEAM3_DIR, TEAM1_DIR, TEAM2_DIR]:
+    if directory.exists() and str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
 
 load_dotenv(ROOT / ".env")
 
