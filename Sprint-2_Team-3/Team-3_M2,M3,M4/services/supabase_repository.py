@@ -1,23 +1,4 @@
-"""Supabase access for the database-driven RFI pipeline.
 
-Stage 1 corrections (2026-11-28):
-- Remove ambiguous SUPABASE_KEY fallback; require an explicitly named backend
-  service credential (SUPABASE_SERVICE_KEY or SUPABASE_SERVICE_ROLE_KEY).
-- confidence_score now accepted as an explicit parameter (validated numeric or None)
-  extracted by the adapter from package_match.confidence_score.  The original Team 2
-  JSON is passed as team2_input and stored verbatim — it is never replaced by the
-  adapted RFI dict.
-- Write the verified case_number to the rfi_records.case_number column.
-- Preserve the original Team 2 input JSON (passed through without mutation).
-- Upsert on case_id (existing architecture retained).
-
-Integration-fix (2026-11-28):
-- save_rfi_record now accepts confidence_score as an explicit separate parameter
-  instead of reading it from an internal adapter key embedded in team2_input.
-  team2_input is restored to meaning the original Team 2 JSON output, so the
-  persisted team2_input_payload is the authentic audit record, not the adapted
-  RFI input dict.
-"""
 from __future__ import annotations
 
 import os
@@ -26,16 +7,6 @@ from typing import Any
 
 
 def get_supabase_client():
-    """Create a server-side Supabase client using environment-only credentials.
-
-    Accepted credential variable names (checked in order):
-      SUPABASE_SERVICE_KEY       — name used by Team 2's db_runner.py
-      SUPABASE_SERVICE_ROLE_KEY  — common Supabase service-role naming
-
-    The generic SUPABASE_KEY fallback has been intentionally removed because it
-    may be a publishable/anon key; a backend service must use an explicitly named
-    server-side credential to prevent accidental exposure of the wrong key.
-    """
     try:
         from dotenv import load_dotenv
         load_dotenv()
@@ -43,7 +14,6 @@ def get_supabase_client():
         pass
 
     url = os.getenv("SUPABASE_URL")
-    # Accept only explicitly named backend service credentials.
     key = (
         os.getenv("SUPABASE_SERVICE_KEY")
         or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
@@ -106,36 +76,15 @@ def save_rfi_record(
     case_number: str | None = None,
     confidence_score: float | None = None,
 ) -> dict[str, Any]:
-    """Upsert input snapshot, structured output and optional HTML for one case.
-
-    Parameters
-    ----------
-    team2_input:
-        The **original** Team 2 JSON object extracted from
-        ``claims_cases.case_audit_summary.sprint2_team2.output``.
-        Stored verbatim as ``rfi_records.team2_input_payload`` for audit purposes.
-        Must never be replaced with the adapted RFI input dict.
-    confidence_score:
-        Validated numeric confidence (0–1) extracted by the adapter from the real
-        Team 2 field ``package_match.confidence_score``, or None when absent.
-        Passed as an explicit parameter so the original Team 2 JSON is never
-        contaminated with internal adapter keys and so the two objects stay separate.
-    case_number:
-        Verified case number (db == Team 2 output, confirmed by adapter) written to
-        ``rfi_records.case_number``.
-    """
     package_match = team2_input.get("package_match") or {}
     raw_match_status = str(package_match.get("status") or "UNKNOWN").lower()
 
-    # confidence_score is an explicit validated parameter — no extraction from team2_input.
-    # Defensive guard in case called outside the standard pipeline.
     confidence = confidence_score
     if isinstance(confidence, bool) or (
         confidence is not None and not isinstance(confidence, (int, float))
     ):
         confidence = None
 
-    # team2_input is the original Team 2 JSON — stored verbatim, no stripping needed.
     team2_snapshot = team2_input
 
     overall = rfi_result.get("overall_status")
@@ -170,7 +119,6 @@ def save_rfi_record(
         "rfi_html": rfi_html,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    # Write the verified case_number to the existing rfi_records.case_number column.
     if case_number is not None:
         record["case_number"] = case_number
 

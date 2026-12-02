@@ -1,4 +1,4 @@
-"""Business logic: turn one validated Team 2 case into the structured JSON result."""
+
 from __future__ import annotations
 
 from typing import Any

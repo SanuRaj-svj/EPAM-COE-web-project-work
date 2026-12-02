@@ -1,4 +1,4 @@
--- Migration: Create rfi_records table for Sprint 2 automated RFI persistence
+
 CREATE TABLE IF NOT EXISTS public.rfi_records (
     rfi_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     case_id UUID NOT NULL UNIQUE,

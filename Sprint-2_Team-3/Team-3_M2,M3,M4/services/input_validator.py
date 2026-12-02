@@ -1,8 +1,4 @@
-"""Input structure validation and business-consistency checks for Team 2 output.
 
-Nothing here modifies the data it validates. Contradictory input is reported,
-never silently "fixed".
-"""
 from __future__ import annotations
 
 import json
@@ -181,11 +177,6 @@ def _validate_completeness(completeness: Any) -> list[str]:
 
 
 def validate_case(case: Any) -> list[str]:
-    """Return a list of error messages for one case (empty list means valid).
-
-    For NO_MATCH cases the completeness block is deliberately not inspected:
-    NO_MATCH takes precedence and completeness is never processed.
-    """
     if not isinstance(case, dict):
         return ["case must be a JSON object"]
     errors = _validate_metadata(case)

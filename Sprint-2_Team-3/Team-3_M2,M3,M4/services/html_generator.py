@@ -1,4 +1,4 @@
-"""HTML RFI letter generation. Every dynamic value is escaped with html.escape."""
+
 from __future__ import annotations
 
 import html

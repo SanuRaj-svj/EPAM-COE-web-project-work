@@ -9,12 +9,6 @@ from .serializers import GenerateRFIRequestSerializer
 from integration.service import generate_or_get_rfi, IntegrationError, api_result_for_exception
 
 
-class HealthView(APIView):
-    permission_classes = [AllowAny]
-
-    def get(self, request):
-        return Response({"success": True, "service": "sprint2-rfi-backend", "status": "healthy"})
-
 
 class RFIAPIKeyPermission(BasePermission):
     def has_permission(self, request, view):
@@ -52,8 +46,6 @@ class GenerateRFIView(APIView):
 
         code = result.pop("_http_status", 200)
 
-        # Return only the RFI payload for successful generation
-        # and previously generated RFIs.
         if result.get("status") in ("CREATED", "ALREADY_EXISTS"):
         
             record = result.get("rfi_record") or {}
@@ -70,5 +62,4 @@ class GenerateRFIView(APIView):
         
             return Response(rfi_payload, status=code)
 
-        # Keep processing and error responses separate.
         return Response(result, status=code)

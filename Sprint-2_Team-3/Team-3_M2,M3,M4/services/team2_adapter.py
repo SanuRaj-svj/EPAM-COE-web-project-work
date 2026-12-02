@@ -1,22 +1,4 @@
-"""Translate the persisted Team 2 output contract into Tanmay's RFI input contract.
 
-This is an integration adapter only. It does not change package matching, document
-verification, RFI decision rules, or HTML rendering. Unsupported/uncertain document
-states are skipped rather than being relabelled as COMPLETE or MISSING.
-
-Stage 1 corrections (2026-11-28):
-- Require non-empty database_case_id that is a valid UUID (raises UnsupportedTeam2Result).
-- Require non-empty database_case_number and non-empty Team 2 output case_number.
-- Reject missing or mismatched case numbers; never fall back to UUID.
-- Reject completeness status COMPLETE: Team 2 engine never emits it (source-verified).
-- Read confidence from package_match.confidence_score (the real Team 2 field).
-- Validate confidence: finite numeric, not bool, 0-1 inclusive.
-- Validate requirement_id and document_name as non-empty strings.
-- Validate optional fields (reason, source_reference) as strings when present.
-- Validate recommended_not_mandatory as array of non-empty strings when present.
-- Detect and reject duplicate requirement IDs within one case.
-- Preserve the original Team 2 input dict without mutation.
-"""
 from __future__ import annotations
 
 import copy
@@ -30,7 +12,6 @@ class UnsupportedTeam2Result(ValueError):
     """Raised when the Team 2 state cannot safely be represented by the RFI engine."""
 
 
-# UUID pattern: 8-4-4-4-12 hex groups (case-insensitive).
 _UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
     re.IGNORECASE,
@@ -38,7 +19,6 @@ _UUID_RE = re.compile(
 
 
 def _is_valid_uuid(value: str) -> bool:
-    """Return True when *value* is a standard hyphenated UUID string."""
     if not isinstance(value, str):
         return False
     try:
@@ -60,20 +40,6 @@ def adapt_team2_output(
     database_case_id: str,
     database_case_number: str | None = None,
 ) -> dict[str, Any]:
-    """Convert ``case_audit_summary.sprint2_team2.output`` to RFI's input schema.
-
-    The database row's UUID is authoritative for ``case_id``. Team 2's sample IDs
-    (for example ``SP-02-001``) must never replace the real database UUID.
-
-    Case number matching
-    --------------------
-    Both ``database_case_number`` and ``output["case_number"]`` must be present and
-    equal (after stripping whitespace). A missing or mismatched case number raises
-    ``UnsupportedTeam2Result``; no silent fallback to the UUID is performed.
-
-    The original *output* dict is never mutated; all transformations operate on a copy.
-    """
-    # --- database_case_id: must be a valid UUID ---
     if not isinstance(database_case_id, str) or not database_case_id.strip():
         raise UnsupportedTeam2Result("database_case_id must be a non-empty string")
     if not _is_valid_uuid(database_case_id):
@@ -84,7 +50,6 @@ def adapt_team2_output(
     if not isinstance(output, dict):
         raise UnsupportedTeam2Result("Team 2 output must be a JSON object")
 
-    # --- Case-number cross-check (P0) ---
     raw_db_case_number = database_case_number
     db_cn = raw_db_case_number.strip() if isinstance(raw_db_case_number, str) else ""
     t2_cn_raw = output.get("case_number")
@@ -119,9 +84,7 @@ def adapt_team2_output(
 
     adapted: dict[str, Any] = {
         "case_id": str(database_case_id),
-        # Verified case number — the cross-check above guarantees db_cn == t2_cn.
         "case_number": db_cn,
-        # Display-only placeholders; never invented clinical facts.
         "medication_number": _display_value(
             output.get("medication_number"), "Not provided in source data"
         ),
@@ -137,8 +100,6 @@ def adapt_team2_output(
     }
 
     if raw_match_status != "MATCHED":
-        # Tanmay's existing NO_MATCH branch already produces a manual-review result.
-        # AMBIGUOUS and NEEDS_REVIEW are deliberately routed to that safe branch.
         adapted["package_match"] = {
             "status": "NO_MATCH",
             "selected_package_code": None,
@@ -150,10 +111,6 @@ def adapt_team2_output(
         raise UnsupportedTeam2Result(
             "Team 2 marked the package MATCHED but supplied no selected_package_code"
         )
-
-    # --- Confidence score (P0): read from the real Team 2 field ---
-    # Field: package_match.confidence_score (confirmed in Team 2 report.py to_output()).
-    # The artificial test field selected_package.confidence is NOT used here.
     confidence_raw = package.get("confidence_score")
     if confidence_raw is not None:
         if isinstance(confidence_raw, bool) or not isinstance(confidence_raw, (int, float)):
@@ -170,8 +127,6 @@ def adapt_team2_output(
                 f"package_match.confidence_score must be between 0 and 1; "
                 f"got {confidence_raw!r}"
             )
-    # confidence_raw is stored in adapted so the repository can persist it without
-    # re-reading the Team 2 structure.  None is preserved as-is (field may be absent).
     adapted["_confidence_score"] = confidence_raw
 
     # --- Completeness ---
@@ -180,17 +135,12 @@ def adapt_team2_output(
         raise UnsupportedTeam2Result("Matched Team 2 result is missing completeness")
     raw_completeness = str(completeness.get("status") or "").upper()
 
-    # Team 2 engine.py (line 69) documents: "never 'complete': package STG not loaded".
-    # COMPLETE is therefore not a legitimate Team 2 output. Fail closed.
     if raw_completeness == "COMPLETE":
         raise UnsupportedTeam2Result(
             "Team 2 completeness.status 'COMPLETE' is not a documented Team 2 output "
             "(Team 2 engine uses KNOWN_REQUIREMENTS_MET instead); "
             "reject to prevent false approval"
         )
-    # Do not turn Team 2's provisional state into COMPLETE. Its engine explicitly
-    # emits KNOWN_REQUIREMENTS_MET because package-specific treatment guidelines
-    # are not yet loaded. NEEDS_REVIEW is also not equivalent to INCOMPLETE.
     if raw_completeness == "KNOWN_REQUIREMENTS_MET":
         raise UnsupportedTeam2Result(
             "Team 2 status KNOWN_REQUIREMENTS_MET is not full COMPLETE; "
@@ -254,7 +204,6 @@ def adapt_team2_output(
 
         status = str(requirement.get("status") or "").upper()
         if status == "EXPIRED":
-            # An expired document does not satisfy a current evidence requirement.
             status = "MISSING"
             if isinstance(reason, str) and reason.strip():
                 reason = "Document is expired. " + reason.strip()
@@ -288,8 +237,6 @@ def adapt_team2_output(
         "status": raw_completeness,
         "requirements": adapted_requirements,
     }
-
-    # Validate recommended_not_mandatory as array of non-empty strings when present.
     recommended = completeness.get("recommended_not_mandatory")
     if recommended is not None:
         if not isinstance(recommended, list):
