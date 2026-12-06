@@ -1,4 +1,4 @@
-"""Read-only view of Sprint 2 Team 1's NHA package database."""
+
 import math
 import sqlite3
 from collections import Counter, defaultdict
@@ -20,7 +20,7 @@ class Catalog:
                    r.procedure_code, r.procedure_name, r.tier1_price, r.tier2_price, r.tier3_price
             FROM procedures r JOIN packages p USING(package_id) JOIN specialties s USING(specialty_id)
             ORDER BY r.procedure_id""").fetchall()
-        # The same code repeats under several specialties: merge identical (code, name) rows.
+       
         merged = {}
         names_per_code = defaultdict(set)
         for r in rows:
@@ -39,7 +39,7 @@ class Catalog:
         df = Counter(t for e in self.entries for t in e["proc_tokens"] | e["pkg_tokens"])
         self.idf = {t: math.log((1 + len(self.entries)) / (1 + n)) + 1 for t, n in df.items()}
         self.max_idf = math.log(1 + len(self.entries)) + 1
-        # Requirements Team 1 may add later are picked up automatically.
+       
         self.team1_requirements = defaultdict(list)
         for table, col in (("package_documents", "document_name"), ("package_investigations", "investigation_name")):
             for r in con.execute(f"SELECT package_id, {col} AS name, requirement_text, source_document, "
