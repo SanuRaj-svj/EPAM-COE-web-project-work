@@ -36,7 +36,7 @@ class GenerateRFIView(APIView):
             code = payload.pop("_http_status")
             return Response(payload, status=code)
         except Exception as exc:
-            # Do not expose credentials or raw provider internals to API clients.
+           
             return Response({
                 "success": False,
                 "status": "INTERNAL_ERROR",

@@ -208,12 +208,6 @@ def _persist_team2_output(
 
 
 def _run_team2_for_case(primary, team2_client, case_id: str, case_number: str) -> dict[str, Any]:
-    """Execute Team 2 for this new RFI request, then persist its fresh output.
-
-    This intentionally does not read a previous package_matching_records row or
-    reuse an old case_audit_summary output. A new RFI request with no existing RFI
-    always invokes the supplied Team 2 engine against current Sprint 1 inputs.
-    """
     if not case_number:
         raise IntegrationError(400, "CASE_NUMBER_REQUIRED", "The resolved case has no case_number.")
 
@@ -288,7 +282,7 @@ def _run_team2_for_case(primary, team2_client, case_id: str, case_number: str) -
 
 
 def _claim_processing_slot(primary, case_id: str):
-    """Insert a unique processing marker; the DB unique case_id prevents duplicate work."""
+    
     marker = {
         "case_id": case_id,
         "match_status": "uncertain",
@@ -301,7 +295,7 @@ def _claim_processing_slot(primary, case_id: str):
         inserted = _rows(primary.table("rfi_records").insert(marker))
         if inserted:
             return True, inserted[0]
-        # PostgREST may return an empty representation; verify the row exists.
+        
         existing = _fetch_existing_rfi(primary, case_id)
         if existing:
             return False, existing
