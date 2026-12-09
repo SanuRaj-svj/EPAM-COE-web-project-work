@@ -20,7 +20,7 @@ def to_output(result, case_id=None):
     output = {
         "case_id": str(case_id or result["case_number"]),
         "case_number": result["case_number"],
-        "medication_number": result.get("medication_number"),      # the MRN printed on the documents
+        "medication_number": result.get("medication_number"),
         "diagnosis": result["diagnoses"][0] if result["diagnoses"] else None,
         "procedure": split_code(result["procedures"][0])[0] if result["procedures"] else None,
         "hospital_name": result.get("hospital_name"),
@@ -31,7 +31,7 @@ def to_output(result, case_id=None):
     }
     recommended = [c["label"] for c in result["checklist"]
                    if c["verification"] == "PROVISIONAL" and c["status"] != "PRESENT"]
-    if recommended:                      # unconfirmed rules are kept apart from real requirements
+    if recommended:
         output["completeness"]["recommended_not_mandatory"] = recommended
     return output
 

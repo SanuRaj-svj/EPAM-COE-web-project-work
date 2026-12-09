@@ -17,7 +17,7 @@ def _score(cat, entry, term_tokens, dx_tokens, context_tokens, patient, surgical
     proc = _similarity(cat, term_tokens, entry["proc_tokens"])
     pkg = _similarity(cat, term_tokens, entry["pkg_tokens"])
     both = _similarity(cat, term_tokens, entry["proc_tokens"] | entry["pkg_tokens"])
-    score = max(proc, 0.9 * pkg, both if proc else 0.0)    # package + procedure name read together
+    score = max(proc, 0.9 * pkg, both if proc else 0.0)
     if score == 0:
         return None
     reasons = [f"term agreement {score:.2f}"]
@@ -56,7 +56,7 @@ def match_term(cat, name, diagnoses=(), context="", patient=None, surgical=True,
         if s and s["score"] > 0:
             scored.append((s["score"], e, s))
     scored.sort(key=lambda x: (-x[0], x[1]["procedure_code"]))
-    # A code written in the record is checked against the description, never trusted on its own.
+
     stated_hit = next((x for x in scored if x[1]["procedure_code"] == stated), None)
     agrees = bool(stated_hit) and stated_hit[0] >= REVIEW_AT and scored[0][0] - stated_hit[0] < MARGIN
     if agrees:

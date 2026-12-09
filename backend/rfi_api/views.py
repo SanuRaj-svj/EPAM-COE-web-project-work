@@ -1,0 +1,129 @@
+import hmac
+import os
+
+from rest_framework import status
+from rest_framework.permissions import BasePermission
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from integration.pipeline import intake_uploaded_case, process_case_pipeline
+from integration.service import IntegrationError, api_result_for_exception, get_primary_client
+from orchestrator.human_review import apply_decisions, get_review_queue
+from .serializers import GenerateRFIRequestSerializer
+
+
+class RFIAPIKeyPermission(BasePermission):
+    def has_permission(self, request, view):
+        expected = os.getenv("RFI_API_KEY", "")
+        provided = request.headers.get("X-API-Key", "")
+        return bool(expected and provided and hmac.compare_digest(expected, provided))
+
+
+class GenerateRFIView(APIView):
+    permission_classes = [RFIAPIKeyPermission]
+
+    def post(self, request):
+        serializer = GenerateRFIRequestSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"success": False, "status": "INVALID_REQUEST", "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        values = serializer.validated_data
+        case_number = values.get("case_number")
+        case_id = values.get("case_id")
+        files = request.FILES.getlist("files") or request.FILES.getlist("documents")
+        if files and not case_number:
+            return Response(
+                {"success": False, "status": "CASE_NUMBER_REQUIRED", "message": "case_number is required when uploading documents."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            intake_result = None
+            if files:
+                intake_result = intake_uploaded_case(
+                    case_number,
+                    files,
+                    replace=str(request.data.get("replace", "false")).lower() in {"1", "true", "yes"},
+                )
+            result = process_case_pipeline(case_id=case_id, case_number=case_number)
+            code = result.pop("_http_status", status.HTTP_200_OK)
+            if intake_result is not None:
+                result["intake"] = intake_result
+            if result.get("status") in {"CREATED", "ALREADY_EXISTS"}:
+                record = result.get("rfi_record") or {}
+                payload = record.get("rfi_payload")
+                if isinstance(payload, dict):
+                    return Response(payload, status=code)
+            return Response(result, status=code)
+        except IntegrationError as exc:
+            result = api_result_for_exception(exc)
+            code = result.pop("_http_status", status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response(result, status=code)
+        except Exception as exc:
+            return Response(
+                {"success": False, "status": "PIPELINE_FAILED", "message": str(exc), "error_type": type(exc).__name__},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class HealthView(APIView):
+    authentication_classes = []
+    permission_classes = []
+
+    def get(self, request):
+        return Response({"success": True, "status": "healthy", "service": "epam-coe-pipeline"})
+
+
+class HumanReviewView(APIView):
+    permission_classes = [RFIAPIKeyPermission]
+
+    def get(self, request):
+        case_number = str(request.query_params.get("case_number") or "").strip()
+        if not case_number:
+            return Response(
+                {"success": False, "status": "CASE_NUMBER_REQUIRED", "message": "case_number is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            items = get_review_queue(get_primary_client(), case_number)
+            return Response({
+                "success": True,
+                "status": "PENDING_HUMAN_REVIEW" if items else "REVIEW_QUEUE_EMPTY",
+                "case_number": case_number,
+                "pending_count": len(items),
+                "items": items,
+            })
+        except Exception as exc:
+            return Response(
+                {"success": False, "status": "HUMAN_REVIEW_LOOKUP_FAILED", "message": str(exc), "error_type": type(exc).__name__},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def post(self, request):
+        case_number = str(request.data.get("case_number") or "").strip()
+        reviewer = str(request.data.get("reviewer") or "").strip()
+        decisions = request.data.get("decisions")
+        if not case_number or not reviewer or not isinstance(decisions, list) or not decisions:
+            return Response(
+                {"success": False, "status": "INVALID_REVIEW_REQUEST", "message": "case_number, reviewer and a non-empty decisions array are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            review_result = apply_decisions(get_primary_client(), case_number, decisions, reviewer)
+            if review_result.get("released"):
+                result = process_case_pipeline(case_number=case_number)
+                code = result.pop("_http_status", status.HTTP_200_OK)
+                if result.get("status") in {"CREATED", "ALREADY_EXISTS"}:
+                    record = result.get("rfi_record") or {}
+                    payload = record.get("rfi_payload")
+                    if isinstance(payload, dict):
+                        return Response(payload, status=code)
+                result["human_review"] = review_result
+                return Response(result, status=code)
+            return Response({"success": True, "status": "PENDING_HUMAN_REVIEW", "human_review": review_result}, status=status.HTTP_202_ACCEPTED)
+        except Exception as exc:
+            return Response(
+                {"success": False, "status": "HUMAN_REVIEW_FAILED", "message": str(exc), "error_type": type(exc).__name__},
+                status=status.HTTP_400_BAD_REQUEST,
+            )

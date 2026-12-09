@@ -1,5 +1,5 @@
-# fhir_mapper.py
-# Converts validated clinical extraction data into basic FHIR resources.
+
+
 
 
 def create_condition(diagnosis):
@@ -8,7 +8,7 @@ def create_condition(diagnosis):
     if not diagnosis:
         return None
 
-    # Support both a diagnosis string and a dictionary.
+
     if isinstance(diagnosis, dict):
         diagnosis_name = diagnosis.get("name")
         source_text = diagnosis.get("source_text")
@@ -40,7 +40,7 @@ def create_procedure(procedure_name, procedure_date=None):
     if not procedure_name:
         return None
 
-    # Support both a procedure string and a dictionary.
+
     if isinstance(procedure_name, dict):
         procedure_date = procedure_name.get(
             "event_date", procedure_date
@@ -112,10 +112,10 @@ def map_to_fhir(facts):
         "entry": []
     }
 
-    # Handle multiple diagnoses.
+
     diagnoses = facts.get("diagnoses", [])
 
-    # Backward compatibility with the old single-diagnosis format.
+
     if not diagnoses and facts.get("diagnosis"):
         diagnoses = [facts["diagnosis"]]
 
@@ -127,10 +127,10 @@ def map_to_fhir(facts):
                 "resource": condition
             })
 
-    # Handle multiple procedures.
+
     procedures = facts.get("procedures", [])
 
-    # Backward compatibility with the old single-procedure format.
+
     if not procedures and facts.get("procedure"):
         procedures = [{
             "name": facts["procedure"],
@@ -145,7 +145,7 @@ def map_to_fhir(facts):
                 "resource": procedure_resource
             })
 
-    # Create Encounter when at least one encounter date exists.
+
     admission_date = facts.get("admission_date")
     discharge_date = facts.get("discharge_date")
 

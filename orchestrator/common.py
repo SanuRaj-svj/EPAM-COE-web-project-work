@@ -3,6 +3,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from dotenv import load_dotenv
 
 RAW_BUCKET = "raw-medical-docs"
 PREVIEW_BUCKET = "processed-previews"
@@ -10,13 +11,13 @@ SUPPORTED_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024                        
 
 STAGE_INTAKE = "INTAKE_IN_PROGRESS"        
-STAGE_PENDING_OCR = "PENDING_OCR"          # Squad 1 input
-STAGE_RFI = "RFI_RESCAN_REQUIRED"          # Squad 1 output: hospital must send a clearer scan
-STAGE_REVIEW = "PENDING_HUMAN_REVIEW"      # orchestrator: low-confidence text waits for a person
-STAGE_PENDING_PII = "PENDING_PII"          # Squad 2 input
-STAGE_PENDING_FHIR = "PENDING_FHIR"        # Squad 3 input
-STAGE_COMPLETED = "COMPLETED"              # Squad 3 output
-STAGE_OCR_FAILED = "OCR_FAILED"            # Squad 1 failed repeatedly; stop retrying
+STAGE_PENDING_OCR = "PENDING_OCR"
+STAGE_RFI = "RFI_RESCAN_REQUIRED"
+STAGE_REVIEW = "PENDING_HUMAN_REVIEW"
+STAGE_PENDING_PII = "PENDING_PII"
+STAGE_PENDING_FHIR = "PENDING_FHIR"
+STAGE_COMPLETED = "COMPLETED"
+STAGE_OCR_FAILED = "OCR_FAILED"
 
 
 def safe_name(name):
@@ -33,6 +34,10 @@ def doc_id_from_name(name):
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(PROJECT_ROOT / ".env")
 
 
 def connect():

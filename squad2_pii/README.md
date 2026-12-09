@@ -22,7 +22,7 @@ python tools/verify_masking.py <TD folder> masked_output.json
 python tools/verify_patients.py <Patient_xx root> masked_output.json
 ```
 
-Requires **Pillow** for image masking (`pip install Pillow`). Without it, text masking still works; image step is skipped with a warning.
+Image masking uses Pillow, which is installed by the parent `Sprint-2_Team-3/requirements.txt`. Install dependencies once from the parent folder; do not install a separate module-specific requirements file. The Supabase runner loads the single `.env` file from the parent folder.
 
 ## Input
 

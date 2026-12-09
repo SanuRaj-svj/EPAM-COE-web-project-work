@@ -4,7 +4,7 @@ import sys
 import time
 from pathlib import Path
 
-from common import (RAW_BUCKET, SUPPORTED_EXTS, MAX_UPLOAD_BYTES, STAGE_INTAKE, STAGE_PENDING_OCR,
+from .common import (RAW_BUCKET, SUPPORTED_EXTS, MAX_UPLOAD_BYTES, STAGE_INTAKE, STAGE_PENDING_OCR,
                     STAGE_RFI, STAGE_OCR_FAILED, safe_name, safe_filename, doc_id_from_name, connect)
 
 REOPENABLE_STAGES = {STAGE_INTAKE, STAGE_PENDING_OCR, STAGE_RFI, STAGE_OCR_FAILED}
@@ -104,7 +104,7 @@ def _get_or_create_case(sb, case_number, dry):
         return {"case_id": None, "case_number": case_number, "pipeline_stage": None}, True
     res = sb.table("claims_cases").insert(
         {"case_number": case_number, "pipeline_stage": STAGE_INTAKE}).execute().data or []
-    if not res:                                              # some client versions return no body
+    if not res:
         res = sb.table("claims_cases").select("case_id, case_number, pipeline_stage") \
                 .eq("case_number", case_number).execute().data
     return res[0], True
@@ -128,7 +128,7 @@ def intake_case(sb, case_number, paths, replace=False, dry=False):
             existing[r["file_name"]] = r
     taken_ids = {doc_id_from_name(n): n for n in existing}
 
-    plan = []                                                 # (file, stored_name, action)
+    plan = []
     for f in files:
         stored = safe_filename(f.name)
         if stored in existing:
@@ -160,7 +160,7 @@ def intake_case(sb, case_number, paths, replace=False, dry=False):
                 "case_id": case["case_id"], "file_name": stored, "raw_storage_path": key,
                 "processing_status": "PENDING_OCR"}).execute()
             summary["uploaded"].append(stored)
-        else:                                                 # replace: force Squad 1 to OCR it again
+        else:
             sb.table("claim_documents").update({
                 "raw_storage_path": key, "processing_status": "PENDING_OCR", "rfi_reason": None,
                 "raw_ocr_json": None, "source_size_bytes": None}).eq("doc_id", existing[stored]["doc_id"]).execute()

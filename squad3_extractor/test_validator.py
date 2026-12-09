@@ -2,8 +2,8 @@ from datetime import date
 
 import pytest
 
-from schemas import ClinicalExtraction, ClinicalFact
-from validator import validate_extraction
+from squad3_extractor.schemas import ClinicalExtraction, ClinicalFact
+from squad3_extractor.validator import validate_extraction
 
 
 def test_valid_extraction_has_no_errors():

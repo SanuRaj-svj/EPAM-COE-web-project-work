@@ -1,4 +1,4 @@
-from terminology import (
+from squad3_extractor.terminology import (
     normalize_text,
     normalize_diagnosis,
     normalize_procedure,
@@ -49,7 +49,7 @@ def test_unknown_terms_are_not_rewritten():
     term = "left eye procedure not in inventory"
     assert normalize_procedure(term) == term
 
-    
+
 def test_pseudoextoliation_variant_is_normalized():
     assert normalize_diagnosis(
         "LEFT EYE Senile Cataract with Pseudoextoliation"

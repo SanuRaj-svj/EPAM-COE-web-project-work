@@ -12,10 +12,10 @@ try:
 except ImportError:
     HAS_PIL = False
 
-LOW_CONF = 0.60          # same limit as the Socratic defence (Q1)
-VERSION = "1.2"          # 1.2 = image masking support
+LOW_CONF = 0.60
+VERSION = "1.2"
 
-# ---------------------------------------------------------------- Verhoeff (Aadhaar check digit)
+
 _D = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],
       [4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],
       [8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]]
@@ -30,9 +30,9 @@ def verhoeff_ok(num: str) -> bool:
     return c == 0
 
 
-# ---------------------------------------------------------------- free-text patterns
+
 SEP = r"[ \-\.]?"
-AADHAAR_12 = re.compile(rf"(?<!\d)\d{{4}}{SEP}\d{{4}}{SEP}\d{{4}}(?!\d)")   # any 12 digits (checksum noted only)
+AADHAAR_12 = re.compile(rf"(?<!\d)\d{{4}}{SEP}\d{{4}}{SEP}\d{{4}}(?!\d)")
 ABHA = re.compile(r"(?<!\d)\d{2}-\d{4}-\d{4}-\d{4}(?!\d)")
 PHONE = re.compile(r"(?<!\d)(?:\+?91[\s\-]?|0)?([6-9]\d{4}[\s\-]?\d{5})(?!\d)")
 LANDLINE = re.compile(r"(?<!\d)0\d{2,4}[\s\-]\d{6,8}(?!\d)")
@@ -42,29 +42,29 @@ MRN = re.compile(r"(?i)\b(?:MRN|UHID)[\s\-:#]*\d+\b")
 PIN = re.compile(r"(?<!\d)[1-9]\d{5}(?!\d)")
 CONFUSABLE = str.maketrans("OoIlSB", "001158")
 NOISY_DIGITS = re.compile(r"(?<![A-Za-z0-9])[0-9OoIlSB][0-9OoIlSB \-]{8,18}[0-9OoIlSB](?![A-Za-z0-9])")
-LONG_DIGITS = re.compile(r"(?<!\d)\d[\d \-]{8,}\d(?!\d)")                    # strict mode only
+LONG_DIGITS = re.compile(r"(?<!\d)\d[\d \-]{8,}\d(?!\d)")
 TITLE_NAME = re.compile(r"\b(?:Mr|Mrs|Ms|Smt|Shri|Master|Baby)\.?[ \t]+([A-Z][A-Za-z]+(?:[ \t]+[A-Z][A-Za-z]+){0,2})")
 NAME_STOP = {"age", "sex", "gender", "mrn", "uhid", "dob", "mobile", "aadhaar", "address", "ref", "date", "admission",
              "discharge", "diagnosis", "procedure", "dr", "doctor", "consultant", "surgeon", "ward", "bed", "patient"}
-KEEP_PREFIX = re.compile(r"(?i)^\s*(dr|doctor|prof)\b")                      # doctors are not masked
+KEEP_PREFIX = re.compile(r"(?i)^\s*(dr|doctor|prof)\b")
 
-# ---------------------------------------------------------------- label -> value rules
-# A label line is either "Label: value" (value on same line) or "Label" alone with the value on
-# the NEXT line (how the Reader emits form fields, one block per line).
+
+
+
 LABELS = [
     ("NAME",    r"patient(?:'s|s)?\s*name|patient|name\s*of\s*(?:the\s*)?patient|pt\.?\s*name|name"
                 r"|(?:father|mother|husband|wife|spouse|guardian|relative|attendant|nominee)(?:'s)?(?:\s*name)?"
                 r"|s/o|d/o|w/o|c/o"),
     ("ADDRESS", r"(?:permanent|present|current|resi(?:dential)?|correspondence)?\s*address|addr\.?"),
     ("DOB",     r"d\.?o\.?b\.?|date\s*of\s*birth|birth\s*date"),
-    ("AADHAAR", r"aadhaar|aadhar|adhar|uid(?:ai)?"),            # optional "number/no/card" is consumed below
+    ("AADHAAR", r"aadhaar|aadhar|adhar|uid(?:ai)?"),
     ("PHONE",   r"mobile|mob|phone|contact|tel(?:ephone)?|cell"),
     ("MRN",     r"(?:medication|medical)\s*(?:/\s*(?:lab|mrn)\s*)?(?:no|number)|mrn|uhid|patient\s*id|ip\s*no|op\s*no"),
 ]
 _TAIL = r"(?:\s*(?:number|no|card|#))?\.?"
 LABEL_RES = [(k, re.compile(rf"(?i)^(?P<lead>[ \t>*\-]*)(?P<lab>(?:{p}){_TAIL})(?P<sep>\s*[:：]\s*|\s+-\s+|\s+|)(?P<val>.*)$"))
              for k, p in LABELS]
-# lines that are field names but not PII; the next-line rule must never swallow them
+
 OTHER_LABELS = re.compile(
     r"(?i)^\s*(age|sex|gender|ref\b|referred|admission|discharge|date|test|value|unit|reference|sample|doctor|"
     r"consultant|diagnosis|procedure|package|claim|bill|ward|bed|hospital|pathologist|checked|verified|"
@@ -96,7 +96,7 @@ def _is_label_line(line: str) -> bool:
         return True
     for _, rx in LABEL_RES:
         m = rx.match(s)
-        if m and not m.group("val").strip():      # bare label with nothing after it
+        if m and not m.group("val").strip():
             return True
     return False
 
@@ -115,7 +115,7 @@ def _label_hits(text: str):
             val, sep = m.group("val"), m.group("sep")
             has_colon = ":" in sep or "：" in sep or "-" in sep
             if val.strip():
-                # same-line value: needs ':' / '-' unless it is a numeric id field
+
                 numeric_field = kind in ("AADHAAR", "PHONE", "MRN", "DOB")
                 if not (has_colon or (numeric_field and re.match(r"[\dA-Za-z+]", val) and re.search(r"\d", val))):
                     continue
@@ -124,13 +124,13 @@ def _label_hits(text: str):
                 vs = starts[i] + m.start("val")
                 val = _trim_value(val)
                 ve = vs + len(val.rstrip())
-                if kind in ("AADHAAR", "PHONE", "MRN", "DOB"):      # stop at the end of the id-like run
+                if kind in ("AADHAAR", "PHONE", "MRN", "DOB"):
                     run = re.match(r"[A-Za-z]{0,5}[\-#]?[+\d][\d \t\-,/+.]*\d|[A-Za-z]{0,5}[\-#]?\d", val)
                     if run:
                         ve = vs + run.end()
                 hits.append(Hit(vs, ve, kind, f"label_{kind.lower()}"))
                 break
-            # bare label -> value on the following line(s)
+
             n_lines = MAX_ADDR_LINES if kind == "ADDRESS" else 1
             j, taken = i + 1, 0
             while j < len(lines) and taken < n_lines:
@@ -161,7 +161,7 @@ def _find(text: str, strict: bool):
         hits.append(Hit(m.start(), m.end(), "PHONE", "indian_mobile"))
     for m in LANDLINE.finditer(text):
         hits.append(Hit(m.start(), m.end(), "PHONE", "landline_std"))
-    for m in NOISY_DIGITS.finditer(text):                       # OCR letter/digit confusions (O->0, l->1 ...)
+    for m in NOISY_DIGITS.finditer(text):
         raw = m.group()
         norm = raw.translate(CONFUSABLE).replace(" ", "").replace("-", "")
         if sum(c.isdigit() for c in raw) >= 6 and norm.isdigit() and len(norm) in (10, 12, 14) and norm[0] in "23456789":
@@ -180,11 +180,11 @@ def _find(text: str, strict: bool):
             end = m.start(1) + w.end()
         if end > m.start(1):
             hits.append(Hit(m.start(1), end, "NAME", "title_name"))
-    for m in PIN.finditer(text):                                # PIN only near an address cue
+    for m in PIN.finditer(text):
         ctx = text[max(0, m.start() - 80):m.start()].lower()
         if any(w in ctx for w in ("address", "pin", "dist", "road", "nagar", "colony", "village", "marg", "vihar", "mp", "bhopal")):
             hits.append(Hit(m.start(), m.end(), "PIN", "pin_with_address_context"))
-    if strict:                                                  # low-OCR-confidence safety net
+    if strict:
         for m in LONG_DIGITS.finditer(text):
             if len(re.sub(r"\D", "", m.group())) >= 10:
                 hits.append(Hit(m.start(), m.end(), "NUMERIC_ID", "strict_long_digits"))
@@ -198,7 +198,7 @@ def _drop_facility_contacts(text, hits):
     ident = [h.start for h in hits if h.kind in ("NAME", "AADHAAR", "MRN", "DOB")]
     if not ident:
         return hits
-    head_end = text.rfind("\n", 0, min(ident)) + 1               # start of the line holding the first identifier
+    head_end = text.rfind("\n", 0, min(ident)) + 1
     eighth_line = 0
     for _ in range(8):
         nl = text.find("\n", eighth_line)
@@ -239,7 +239,7 @@ def mask_text(text: str, strict: bool = False):
     return "".join(parts), log
 
 
-# ---------------------------------------------------------------- Reader JSON adapter
+
 def _first(d, keys, default=None):
     for k in keys:
         if isinstance(d, dict) and k in d and d[k] is not None:
@@ -260,7 +260,7 @@ def _page_input(pg, doc_conf, include_held, doc_status=None):
     if isinstance(pg, str):
         return pg, [], doc_conf, False, [], {}
     blocks = pg.get("text_blocks")
-    if blocks is not None:                                       # real Reader format
+    if blocks is not None:
         held = _is_hold(pg.get("page_action")) or _is_hold(doc_status)
         reasons = list(pg.get("rfi_reasons") or [])
         pieces, spans, confs, pos = [], [], [], 0
@@ -270,7 +270,7 @@ def _page_input(pg, doc_conf, include_held, doc_status=None):
             if bid is not None and b.get("bounding_box"):
                 block_meta[bid] = b["bounding_box"]
             if held:
-                val = b.get("raw_text")                          # masked for the log; text withheld below
+                val = b.get("raw_text")
             elif b.get("blocked_downstream"):
                 continue
             else:
@@ -296,7 +296,7 @@ def _case_id(doc):
     return f"Patient_{m.group(1)}" if m else None
 
 
-# ---------------------------------------------------------------- image location + redaction
+
 def _resolve_image_path(doc: dict, page_num: int, page_dict=None):
     """Find the preprocessed page image for this document/page.
 
@@ -311,7 +311,7 @@ def _resolve_image_path(doc: dict, page_num: int, page_dict=None):
         p = page_dict.get("preprocessed_image_path")
         if p:
             candidates.append(p)
-            # also try basename under common local layouts
+
             candidates.append(os.path.basename(p))
 
     hint = doc.get("_case_hint") or ""
@@ -322,7 +322,7 @@ def _resolve_image_path(doc: dict, page_num: int, page_dict=None):
         f"{doc_id}.png",
         f"{doc_id}_page{page_num}.png",
     ]
-    # source_file may be a PDF/PNG name
+
     src = _first(doc, ["source_file", "file", "filename", "source", "image"])
     if src:
         stem = os.path.splitext(os.path.basename(src))[0]
@@ -340,7 +340,7 @@ def _resolve_image_path(doc: dict, page_num: int, page_dict=None):
         search_dirs.append(os.path.join(parent, "preprocessed"))
         search_dirs.append(os.path.join(parent, "images"))
         search_dirs.append(parent)
-        # Patient_xx/.../docs/ -> Patient_xx/preprocessed
+
         grand = os.path.dirname(parent)
         if grand:
             search_dirs.append(os.path.join(grand, "preprocessed"))
@@ -409,7 +409,7 @@ def redact_image(image_path: str, block_meta: dict, log_entries: list, out_path:
 
 def shield_document(doc: dict, include_held: bool = False, image_out_dir: str = None) -> dict:
     pages_in = _first(doc, ["pages", "page_results", "ocr_pages"])
-    if pages_in is None:                                         # flat doc
+    if pages_in is None:
         pages_in = [{"text": _first(doc, ["text", "ocr_text", "content"], "")}]
     doc_conf = _first(doc, ["confidence", "avg_confidence", "ocr_confidence"])
 
@@ -429,7 +429,7 @@ def shield_document(doc: dict, include_held: bool = False, image_out_dir: str = 
         if not held:
             ok_texts.append(masked)
         elif not include_held:
-            masked = ""                                          # held by Reader: nothing flows downstream
+            masked = ""
 
         page_entry = {"page": pno, "status": status, "hold_reasons": reasons,
                       "masked_text": masked,
@@ -438,7 +438,7 @@ def shield_document(doc: dict, include_held: bool = False, image_out_dir: str = 
                       "redaction_log": log,
                       "masked_image_path": None}
 
-        # ---- optional image redaction ----
+
         if image_out_dir is not None and (not held or include_held):
             src_img = _resolve_image_path(doc, pno, pg if isinstance(pg, dict) else None)
             if src_img:
@@ -446,11 +446,11 @@ def shield_document(doc: dict, include_held: bool = False, image_out_dir: str = 
                 out_name = f"{doc_id}_p{pno}_masked.png"
                 out_img = os.path.join(image_out_dir, out_name)
                 if redact_image(src_img, block_meta, log, out_img):
-                    # store basename only so patient-name folders never leak into JSON
+
                     page_entry["masked_image_path"] = os.path.basename(out_img)
                     page_entry["masked_image_dir"] = os.path.abspath(image_out_dir)
             elif image_out_dir is not None:
-                # only warn when user asked for images
+
                 print(f"  [warn] no image found for {doc.get('document_id')} page {pno}", file=sys.stderr)
 
         pages_out.append(page_entry)
@@ -480,7 +480,7 @@ def shield(reader_json, include_held: bool = False, image_out_dir: str = None):
 
 
 def load_inputs(path):
-    if os.path.isdir(path):                                  # flat folder or Patient_xx/docs/ layout
+    if os.path.isdir(path):
         files = sorted(glob.glob(os.path.join(path, "**", "*_ocr.json"), recursive=True))
     else:
         files = [path]
@@ -488,11 +488,11 @@ def load_inputs(path):
     for f in files:
         with open(f, encoding="utf-8") as fh:
             d = json.load(fh)
-        if isinstance(d, dict) and "documents" in d and "run_id" in d:   # batch_manifest.json: skip
+        if isinstance(d, dict) and "documents" in d and "run_id" in d:
             continue
         for x in (d if isinstance(d, list) else [d]):
             if isinstance(x, dict):
-                x.setdefault("_case_hint", f)                # path only used to derive a name-free case id
+                x.setdefault("_case_hint", f)
             docs.append(x)
     return docs
 
@@ -500,7 +500,7 @@ def load_inputs(path):
 if __name__ == "__main__":
     raw = sys.argv[1:]
     include_held = "--include-held" in raw
-    # --images  or  --images /path/to/dir
+
     image_out_dir = None
     if "--images" in raw:
         idx = raw.index("--images")
@@ -508,7 +508,7 @@ if __name__ == "__main__":
             image_out_dir = raw[idx + 1]
             raw = raw[:idx] + raw[idx + 2:]
         else:
-            image_out_dir = ""          # placeholder; set after we know the json path
+            image_out_dir = ""
             raw = [a for a in raw if a != "--images"]
     args = [a for a in raw if not a.startswith("--")]
     if len(args) < 2:

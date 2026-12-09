@@ -14,6 +14,9 @@ KEY = "sprint2_team2"
 
 
 def connect():
+    from pathlib import Path
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
     from supabase import create_client
     url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_KEY")
     if not url or not key:
@@ -83,7 +86,7 @@ def run(sb, cat, case_numbers=None, dry=False, force=False):
             print(f"{cn}: {result['match_status']}, {result['document_status']}, "
                   f"missing {len(result['missing_mandatory_docs'])}" + (" (dry run)" if dry else ""))
             print(to_table(update["case_audit_summary"][KEY]["output"]))
-        except Exception as error:                      # one bad case must not stop the rest
+        except Exception as error:
             print(f"{cn}: FAILED - {error}", file=sys.stderr)
     print(f"{done} case(s) evaluated")
     return done

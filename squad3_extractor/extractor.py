@@ -2,17 +2,30 @@
 import os
 import time
 
-from google import genai
-from google.genai import types, errors
-from schemas import ClinicalExtraction
-from terminology import normalize_diagnosis, normalize_procedure
-from validator import validate_extraction
+try:
+    from google import genai
+    from google.genai import types, errors
+except ImportError:
+    genai = None
+    types = None
+
+    class _MissingGenAIError(Exception):
+        pass
+
+    class _GenAIErrors:
+        APIError = _MissingGenAIError
+
+    errors = _GenAIErrors()
+
+from .schemas import ClinicalExtraction
+from .terminology import normalize_diagnosis, normalize_procedure
+from .validator import validate_extraction
 
 
 client = None
 
 
-# Instructions for clinical information extraction
+
 EXTRACTION_INSTRUCTIONS = """
 You are a clinical information extraction system.
 
@@ -46,7 +59,14 @@ def _get_client():
                 "GEMINI_API_KEY is not set. "
                 "Set it in your environment before running extraction."
             )
-        client = genai.Client(api_key=api_key)
+        if genai is None:
+            try:
+                from google import genai as runtime_genai
+            except ImportError as exc:
+                raise RuntimeError("Install google-genai from the consolidated requirements file before extraction.") from exc
+            client = runtime_genai.Client(api_key=api_key)
+        else:
+            client = genai.Client(api_key=api_key)
 
     return client
 
@@ -80,12 +100,17 @@ Extract information from the document below.
     for attempt in range(max_attempts):
         try:
             response = _get_client().models.generate_content(
-                model="gemini-3.5-flash",
+                model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
                 contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=ClinicalExtraction,
-                    temperature=0,
+                config=(
+                    types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=ClinicalExtraction,
+                    )
+                    if types is not None else {
+                        "response_mime_type": "application/json",
+                        "response_schema": ClinicalExtraction,
+                    }
                 ),
             )
 
@@ -94,7 +119,7 @@ Extract information from the document below.
                     "Gemini returned an empty response."
                 )
 
-            # Parse and validate the JSON against the schema
+
             result = ClinicalExtraction.model_validate_json(
                 response.text
             )
@@ -117,7 +142,7 @@ Extract information from the document below.
         except errors.APIError as e:
             status_code = getattr(e, "code", None)
 
-            # Retry temporary server overload and rate-limit errors
+
             if status_code in (429, 500, 502, 503, 504):
                 if attempt == max_attempts - 1:
                     raise RuntimeError(
@@ -136,8 +161,8 @@ Extract information from the document below.
                 time.sleep(wait_seconds)
 
             else:
-                # Do not retry authentication, invalid-request,
-                # or other non-transient API errors.
+
+
                 raise
 
     raise RuntimeError("Clinical extraction failed.")

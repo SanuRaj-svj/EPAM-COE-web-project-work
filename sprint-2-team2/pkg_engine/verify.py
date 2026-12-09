@@ -33,7 +33,7 @@ def parse_date(value):
     m = re.search(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b", value or "")
     try:
         if m:
-            return date(int(m[3]), int(m[2]), int(m[1]))        # Indian dd/mm/yyyy
+            return date(int(m[3]), int(m[2]), int(m[1]))
         return date.fromisoformat((value or "")[:10])
     except ValueError:
         return None
@@ -44,7 +44,7 @@ def _has_result(text, test):
     return re.search(rf"(?:{test})[^\n]{{0,15}}\s*\n?\s*:?\s*\d", text, re.I) is not None
 
 
-# evidence key -> (document types that can prove it, text test or None)
+
 EVIDENCE = {
     "discharge_summary": (("DISCHARGE_SUMMARY",), None),
     "clinical_notes": (("DISCHARGE_SUMMARY", "OPERATIVE_NOTE", "CLINICAL_NOTES"), None),
@@ -99,7 +99,7 @@ def verify(package, documents, reference_date, team1_requirements=()):
         checklist.append({"id": r["id"], "label": r["label"], "stage": r["stage"], "status": status, "note": note,
                           "verification": r["verification"], "source": CONFIG["sources"][r["source"]],
                           "reference": r["ref"], "evidence_documents": [d["file_name"] for d in found]})
-    for r in team1_requirements:                         # no automatic detector yet -> person checks
+    for r in team1_requirements:
         checklist.append({"id": "team1:" + r["name"], "label": r["name"], "stage": "PREAUTH",
                           "status": "NEEDS_REVIEW", "note": r["requirement_text"], "verification": "TEAM1_DB",
                           "source": r["source_document"], "reference": f"page {r['source_page']}",
