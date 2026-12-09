@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import extractor
+from squad3_extractor import extractor
 
 
 class FakeModels:
@@ -36,7 +36,7 @@ def test_extract_normalizes_facts_and_preserves_source_text(monkeypatch):
     assert result.diagnoses[0].source_text == (
         "Diagnosis: community acquired pneumonia"
     )
-    assert fake_client.models.request["model"] == "gemini-3.5-flash"
+    assert fake_client.models.request["model"] == "gemini-3.5-flash-lite"
 
 
 def test_missing_api_key_is_reported_when_extraction_runs(monkeypatch):

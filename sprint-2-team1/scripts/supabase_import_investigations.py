@@ -2,6 +2,8 @@ import csv
 import json
 import os
 from pathlib import Path
+
+from dotenv import load_dotenv
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -90,11 +92,12 @@ def post_batch(url: str, key: str, candidates: list[dict]) -> None:
 
 
 def main() -> None:
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
     url = os.getenv("SUPABASE_URL")
-    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    key = os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
     if not url or not key:
         raise SystemExit(
-            "Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the process environment."
+            "Set SUPABASE_URL and SUPABASE_SERVICE_KEY in the root .env file."
         )
 
     input_path = Path(os.getenv("INVESTIGATION_REVIEW_CSV", str(DEFAULT_INPUT)))

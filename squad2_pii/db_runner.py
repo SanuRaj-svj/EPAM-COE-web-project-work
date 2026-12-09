@@ -23,14 +23,14 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pii_shield                              # Squad 2's file, untouched
+from . import pii_shield
 
 PREVIEW_BUCKET = "processed-previews"
 STAGE_IN, STAGE_OUT = "PENDING_PII", "PENDING_FHIR"
 DOC_IN, DOC_OUT = "PENDING_PII", "PENDING_FHIR"
 
 
-def _safe(name):                               # same rule Squad 1 uses for storage keys
+def _safe(name):
     return re.sub(r"[^A-Za-z0-9_-]+", "_", str(name)).strip("_") or "UNNAMED"
 
 
@@ -39,6 +39,8 @@ def _now():
 
 
 def connect():
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
     from supabase import create_client
     url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_KEY")
     if not url or not key:
@@ -46,7 +48,7 @@ def connect():
     return create_client(url, key)
 
 
-# ------------------------------------------------------------------ READ
+
 def fetch_cases(sb, case_numbers=None):
     q = sb.table("claims_cases").select("case_id, case_number, pipeline_stage")
     rows = q.eq("pipeline_stage", STAGE_IN).execute().data or []
@@ -74,22 +76,22 @@ def localise_images(sb, raw_doc, tmp):
             local.parent.mkdir(parents=True, exist_ok=True)
             local.write_bytes(data)
             pg["preprocessed_image_path"] = str(local)
-        except Exception as e:                       # text masking still works without the image
+        except Exception as e:
             print(f"    [warn] page image not downloaded ({key}): {e}", file=sys.stderr)
     return raw_doc
 
 
-# ------------------------------------------------------------------ RUN SQUAD 2 CODE
+
 def run_squad2(raw_doc, case_number, img_dir):
     out = pii_shield.shield_document(raw_doc, include_held=False, image_out_dir=img_dir)
-    out["case_id"] = case_number                     # DB case number instead of 'Patient_NN' folder hint
+    out["case_id"] = case_number
     return out
 
 
 def upload_masked_images(sb, out, case_number, img_dir, dry):
     """Push masked PNGs to Storage and replace the local temp path by the storage key."""
     for pg in out["pages"]:
-        pg.pop("masked_image_dir", None)             # absolute temp path: must not be stored
+        pg.pop("masked_image_dir", None)
         name = pg.get("masked_image_path")
         if not name:
             continue
@@ -114,12 +116,12 @@ def audit_of(out):
             "completed_at_utc": _now()}
 
 
-# ------------------------------------------------------------------ WRITE
+
 def save_document(sb, doc_id, out, dry):
     ready = out["ready_for_extraction"]
     upd = {"redacted_ocr_json": out, "pii_redaction_audit": audit_of(out)}
-    if ready:                                        # this single update fires trg_purge_raw_pii:
-        upd["processing_status"] = DOC_OUT           # raw_ocr_json -> NULL, is_raw_pii_purged = true
+    if ready:
+        upd["processing_status"] = DOC_OUT
     if not dry:
         sb.table("claim_documents").update(upd).eq("doc_id", doc_id).execute()
     return ready
@@ -134,13 +136,13 @@ def save_case(sb, case_uuid, case_number, outs, dry):
                "total_redactions": sum(o["total_redactions"] for o in outs),
                "documents_needing_review": [o["doc_id"] for o in outs
                                             if any(p["needs_human_review"] for p in o["pages"])]}
-    if not dry:                                      # fires trg_purge_master_case_pii (wipes raw OCR)
+    if not dry:
         sb.table("claims_cases").update({
             "sanitized_master_bundle_json": bundle, "pii_audit_summary": summary,
             "pipeline_stage": STAGE_OUT}).eq("case_id", case_uuid).execute()
 
 
-# ------------------------------------------------------------------ MAIN
+
 def run(sb, case_numbers=None, dry=False):
     cases = fetch_cases(sb, case_numbers)
     if not cases:
@@ -156,10 +158,10 @@ def run(sb, case_numbers=None, dry=False):
         for row in fetch_docs(sb, cu):
             if row["processing_status"] != DOC_IN or not isinstance(row["raw_ocr_json"], dict):
                 if row["processing_status"] in (DOC_OUT, "COMPLETED"):
-                    if isinstance(row.get("redacted_ocr_json"), dict):   # done on an earlier run:
-                        outs.append(row["redacted_ocr_json"])            # still belongs in the case bundle
+                    if isinstance(row.get("redacted_ocr_json"), dict):
+                        outs.append(row["redacted_ocr_json"])
                 else:
-                    all_ok = False                   # RFI / failed / not OCR'd yet -> case must wait
+                    all_ok = False
                     print(f"  skip {row['file_name']} (status {row['processing_status']})")
                 continue
             with tempfile.TemporaryDirectory() as tmp:

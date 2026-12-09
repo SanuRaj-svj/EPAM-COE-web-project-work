@@ -4,8 +4,8 @@ Squad 3 <-> Supabase connector  (reads PII-masked text, writes extracted clinica
 import sys
 from datetime import datetime, timezone
 
-STAGE_IN, STAGE_OUT = "PENDING_FHIR", "COMPLETED"   # case: in from Squad 2, out when extracted
-DOC_IN, DOC_OUT = "PENDING_FHIR", "COMPLETED"       # document status (doc_status enum)
+STAGE_IN, STAGE_OUT = "PENDING_FHIR", "COMPLETED"
+DOC_IN, DOC_OUT = "PENDING_FHIR", "COMPLETED"
 
 
 def _now():
@@ -13,6 +13,9 @@ def _now():
 
 
 def connect():
+    from pathlib import Path
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
     import os
     from supabase import create_client
     url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_KEY")
@@ -21,7 +24,7 @@ def connect():
     return create_client(url, key)
 
 
-# ------------------------------------------------------------------ READ
+
 def fetch_cases(sb, case_numbers=None):
     rows = (sb.table("claims_cases")
             .select("case_id, case_number, pipeline_stage, admission_date, discharge_date")
@@ -47,18 +50,18 @@ def masked_text_of(redacted):
     return "\n\n".join(p["masked_text"] for p in pages if p.get("masked_text")).strip()
 
 
-# ------------------------------------------------------------------ RUN SQUAD 3 CODE
+
 def run_squad3(extract_fn, text):
     """Same conversion main.py uses: validated ClinicalExtraction -> JSON-compatible dict."""
     return extract_fn(text).model_dump(mode="json")
 
 
-# ------------------------------------------------------------------ WRITE
+
 def save_document(sb, row, facts, dry):
     """facts=None -> already extracted on an earlier run: only finalise the status."""
     upd = {}
     if facts is not None:
-        audit = dict(row.get("audit_summary") or {})        # keep what other squads wrote
+        audit = dict(row.get("audit_summary") or {})
         audit["squad3_extraction"] = {
             "diagnoses": len(facts.get("diagnoses", [])),
             "procedures": len(facts.get("procedures", [])),
@@ -113,11 +116,11 @@ def build_bundle(case_number, found_dates, items):
 
 def save_case(sb, case, bundle, fill, dry):
     upd = {**fill, "master_fhir_bundle_json": bundle, "pipeline_stage": STAGE_OUT}
-    if not dry:                    # one update, so the PENDING_FHIR purge trigger is not re-fired
+    if not dry:
         sb.table("claims_cases").update(upd).eq("case_id", case["case_id"]).execute()
 
 
-# ------------------------------------------------------------------ MAIN
+
 def run(sb, extract_fn, case_numbers=None, dry=False, force=False):
     cases = fetch_cases(sb, case_numbers)
     if not cases:
@@ -126,10 +129,10 @@ def run(sb, extract_fn, case_numbers=None, dry=False, force=False):
     for case in cases:
         cn, cu = case["case_number"], case["case_id"]
         print(f"\nCASE {cn}")
-        items, all_ok = [], True                             # items = [(row, facts)]
+        items, all_ok = [], True
         for row in fetch_docs(sb, cu):
             have = row.get("extracted_clinical_facts")
-            if isinstance(have, dict) and not force:         # done earlier: finalise, no Gemini call
+            if isinstance(have, dict) and not force:
                 save_document(sb, row, None, dry)
                 items.append((row, have))
                 print(f"  skip {row['file_name']} (already extracted)")
@@ -145,7 +148,7 @@ def run(sb, extract_fn, case_numbers=None, dry=False, force=False):
                 all_ok = False
                 print(f"  skip {row['file_name']} (masked text is empty)")
                 continue
-            try:                                             # one bad document must not stop the rest
+            try:
                 facts = run_squad3(extract_fn, text)
             except Exception as e:
                 all_ok = False
@@ -166,7 +169,7 @@ def run(sb, extract_fn, case_numbers=None, dry=False, force=False):
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    # Import at runtime; the API key is checked when extraction is requested.
-    from extractor import extract_clinical_facts
+
+    from .extractor import extract_clinical_facts
     run(connect(), extract_clinical_facts, args or None,
         dry="--dry-run" in sys.argv, force="--force" in sys.argv)

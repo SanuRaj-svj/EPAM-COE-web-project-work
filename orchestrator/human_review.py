@@ -1,4 +1,4 @@
-from common import (STAGE_PENDING_PII, STAGE_REVIEW, STAGE_RFI, PREVIEW_BUCKET, now_iso)
+from .common import (STAGE_PENDING_PII, STAGE_REVIEW, STAGE_RFI, PREVIEW_BUCKET, now_iso)
 
 REVIEW_ROUTINGS = {"SUGGEST_CONFIRM", "HUMAN_REVIEW"}
 ACTIONS = {"CONFIRM", "EDIT", "UNREADABLE"}
@@ -31,7 +31,7 @@ def _pending_in_case(docs):
                if d["processing_status"] == "PENDING_PII" and isinstance(d.get("raw_ocr_json"), dict))
 
 
-# ---------------------------------------------------------------- 1. gate
+
 def hold_cases_for_review(sb, dry=False):
     held = []
     cases = sb.table("claims_cases").select("case_id, case_number, pipeline_stage") \
@@ -45,7 +45,7 @@ def hold_cases_for_review(sb, dry=False):
     return held
 
 
-# ---------------------------------------------------------------- 2. queue
+
 def get_review_queue(sb, case_number=None):
     q = sb.table("claims_cases").select("case_id, case_number").eq("pipeline_stage", STAGE_REVIEW)
     cases = q.execute().data or []
@@ -76,7 +76,7 @@ def download_snippet(sb, key):
         return None
 
 
-# ---------------------------------------------------------------- 3. decisions
+
 def apply_decisions(sb, case_number, decisions, reviewer):
     if not reviewer or not str(reviewer).strip():
         raise ValueError("reviewer name is required (it goes into the audit trail)")
@@ -109,23 +109,23 @@ def apply_decisions(sb, case_number, decisions, reviewer):
             if b is None or b.get("routing_decision") not in REVIEW_ROUTINGS:
                 raise ValueError(f"block {d['block_id']} on page {d['page']} is not a reviewable block")
             if b.get("human_review"):
-                continue                                              # already decided: never overwrite silently
+                continue
             b["human_review"] = {"action": d["action"], "reviewer": str(reviewer).strip(), "reviewed_at_utc": ts,
                                  "original_routing": b["routing_decision"],
                                  "original_calibrated_confidence": b.get("calibrated_confidence")}
             if d["action"] == "UNREADABLE":
-                b["verified_status"] = "REVIEWED_UNREADABLE"          # stays blocked: text is not used
+                b["verified_status"] = "REVIEWED_UNREADABLE"
             else:
                 text = b["raw_text"] if d["action"] == "CONFIRM" else str(d["text"]).strip()
                 b["downstream_value"] = text
                 b["blocked_downstream"] = False
                 b["verified_status"] = "HUMAN_VERIFIED"
-                b["calibrated_confidence"] = 1.0                      # a person has verified it
+                b["calibrated_confidence"] = 1.0
             counts[d["action"]] += 1
             applied += 1
         audit = dict(row.get("audit_summary") or {})
         prev = audit.get("human_review") or {}
-        audit["human_review"] = {                                     # counts only: no patient text in the audit
+        audit["human_review"] = {
             "reviewer": str(reviewer).strip(), "last_reviewed_at_utc": ts,
             "confirmed": int(prev.get("confirmed", 0)) + counts["CONFIRM"],
             "edited": int(prev.get("edited", 0)) + counts["EDIT"],

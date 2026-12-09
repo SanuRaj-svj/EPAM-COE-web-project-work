@@ -41,7 +41,6 @@ nha-package-database/
 │   ├── database_schema.sql
 │   ├── build_database.py
 │   └── validate_mappings.py
-├── requirements.txt
 └── README.md
 ```
 
@@ -69,10 +68,9 @@ preserved.
 
 ## Setup and usage
 
-Run commands from the `nha-package-database` directory:
+Install dependencies once from the parent `Sprint-2_Team-3` folder using its root `requirements.txt`. Run these commands from the `sprint-2-team1` directory:
 
 ```powershell
-python -m pip install -r requirements.txt
 python scripts/extract_data.py
 python scripts/clean_data.py
 python scripts/validate_data.py
@@ -139,8 +137,7 @@ API endpoints:
 - `GET /api/diagnoses/search?q=...`
 - `GET /api/diagnoses/{diagnosis_id}/packages`
 
-Copy `.env.example` to `.env` for Supabase configuration. Supabase credentials
-are never embedded in source files. After generating
+Supabase utilities load the single `.env` file from the parent `Sprint-2_Team-3` folder. Supabase credentials are never embedded in source files. After generating
 `data/final/nha_packages_complete.json`, run:
 
 ```powershell
@@ -150,7 +147,7 @@ python scripts/supabase_import.py
 The source-backed investigation review queue is stored separately from the
 production package catalog. Run `scripts/supabase_investigation_review_schema.sql`
 in the Supabase SQL Editor, then set `SUPABASE_URL` and
-`SUPABASE_SERVICE_ROLE_KEY` in the process environment and run:
+`SUPABASE_SERVICE_KEY` in the parent `.env` file and run:
 
 ```powershell
 python scripts/supabase_import_investigations.py

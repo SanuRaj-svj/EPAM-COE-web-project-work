@@ -1,7 +1,7 @@
 import json
 
-from pdf_reader import extract_pdf_text
-from extractor import extract_clinical_facts
+from .pdf_reader import extract_pdf_text
+from .extractor import extract_clinical_facts
 
 
 def process_document(pdf_path: str) -> dict:

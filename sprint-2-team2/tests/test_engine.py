@@ -59,7 +59,7 @@ def test_mention_is_not_evidence(cat):
     r = evaluate(cat, make(["cataract"], ["phaco with foldable hydrophobic acrylic IOL"], [note]))
     for rule in ("ecg", "iol_barcode", "haemoglobin"):
         assert item(r, rule)["status"] == "MISSING"
-    assert "ECG report" not in r["missing_mandatory_docs"]          # provisional rule
+    assert "ECG report" not in r["missing_mandatory_docs"]
 
 
 @pytest.mark.parametrize("collected,status", [("06/11/2024", "PRESENT"), ("01/09/2024", "EXPIRED"),
@@ -75,7 +75,7 @@ def test_sprint1_samples(cat):
     results = {c["case_number"]: evaluate(cat, c) for c in load(SAMPLE)}
     for n in "1234":
         assert results[f"Patient_0{n}"]["selected_package"]["procedure_code"] == "SE020A"
-    assert results["Patient_05"]["match_status"] != "MATCHED"        # vitrectomy needs a person
+    assert results["Patient_05"]["match_status"] != "MATCHED"
 
 
 class FakeDB:

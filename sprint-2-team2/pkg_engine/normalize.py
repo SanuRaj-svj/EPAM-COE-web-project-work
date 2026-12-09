@@ -28,7 +28,7 @@ def normalize(name):
     text = original.lower()
     right, left = "right eye" in text or "right knee" in text, "left eye" in text or "left knee" in text
     laterality = "BILATERAL" if "bilateral" in text else "RIGHT" if right else "LEFT" if left else None
-    if "bilateral" in text and "operated" in text:          # e.g. "Bilateral cataract (Right Eye operated)"
+    if "bilateral" in text and "operated" in text:
         laterality = "RIGHT" if right else "LEFT" if left else laterality
     for old, new in TERMS["phrases"].items():
         text = _replace(text, old, new)

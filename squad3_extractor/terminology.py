@@ -2,15 +2,15 @@ import re
 
 
 DIAGNOSIS_ALIASES = {
-  
+
     "community acquired pneumonia": "community-acquired pneumonia",
 
- 
+
     "right eye mature cataract": "RIGHT EYE Mature Cataract",
     "left eye senile cataract with pseudoexfoliation":
         "LEFT EYE Senile Cataract with Pseudoexfoliation",
     "left eye senile cataract with pseudoextoliation":
-        "LEFT EYE Senile Cataract with Pseudoexfoliation",    
+        "LEFT EYE Senile Cataract with Pseudoexfoliation",
     "bilateral age-related cataract (right eye operated)":
         "Bilateral Age-related Cataract (Right Eye operated)",
     "right eye soft cataract with high myopia":
@@ -19,14 +19,14 @@ DIAGNOSIS_ALIASES = {
 }
 
 PROCEDURE_ALIASES = {
-    #input 20 docs data diagonises and procedures
+
     "chest xray": "chest X-ray",
     "chest x-ray": "chest X-ray",
     "chest x ray": "chest X-ray",
     "complete blood count": "complete blood count",
     "cbc": "complete blood count (CBC) laboratory test",
 
-    
+
     "right eye phacoemulsification with foldable iol + ta":
         "RIGHT EYE Phacoemulsification with Foldable IOL + TA",
     "left eye phacoemulsification with pciol under local anaesthesia":

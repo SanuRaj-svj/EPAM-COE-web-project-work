@@ -11,13 +11,10 @@ Sprint 1 (masked text + master_fhir_bundle_json) -> this engine <- Team 1 (nha_p
 python match_case.py          # offline; prints tables, writes outputs/<case>.json (+ .details.json)
 python -m pytest -q           # tests
 
-pip install -r requirements.txt
-export SUPABASE_URL=... SUPABASE_SERVICE_KEY=...
-python db_runner.py --dry-run # evaluate completed Sprint 1 cases, write nothing
-python db_runner.py           # write results (--force re-evaluates)
-python run_all.py             # Squad 2 + 3 through orchestrator/, then this engine
+Install dependencies once from the parent `Sprint-2_Team-3` folder with `pip install -r requirements.txt`.
+The consolidated Django API invokes this engine after Sprint 1 reaches `COMPLETED`.
+For isolated engine tests, run `pytest -q` from the parent folder.
 ```
-`run_all.py` also needs the Sprint 1 requirements and `GEMINI_API_KEY`.
 `match_case.py` reads the `Diagnosis:` / `Procedure:` labels instead of calling Gemini, so it does
 not test Squad 3's extraction.
 
@@ -30,7 +27,7 @@ In Supabase it is stored at `case_audit_summary.sprint2_team2.output`.
 ## Database
 Reads cases at `pipeline_stage = COMPLETED`. Writes `package_code`, `primary_diagnosis`,
 `requested_procedure`, `missing_mandatory_docs`, `case_audit_summary.sprint2_team2`.
-No migration needed. Values set by someone else are not overwritten.
+The shared-project migration creates the Team 3 `package_matching_records` output table. If this engine writes to a separate Supabase project, apply the parent `database/team2_package_matching_records_schema.sql` there. The consolidated API reads and updates case records using the primary service key; values set by someone else are not overwritten.
 
 ## How matching works
 1. Normalize: abbreviations, OCR slips, anaesthesia wording, laterality (`config/terminology.json`).

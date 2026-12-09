@@ -130,7 +130,6 @@ BEGIN
         NEW.master_ocr_bundle_json := NULL;
         NEW.is_master_pii_purged := TRUE;
         NEW.updated_at := NOW();
-        -- Also wipe individual raw_ocr_json in child documents for this case
         UPDATE claim_documents SET raw_ocr_json = NULL, is_raw_pii_purged = TRUE WHERE case_id = NEW.case_id;
     END IF;
     RETURN NEW;

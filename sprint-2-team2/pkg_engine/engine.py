@@ -12,10 +12,10 @@ def evaluate(cat, case):
     procedures = [p for p in case["procedures"] if not is_investigation(p)]
     context = " ".join(d["text"] for d in case["documents"] if d["type"] == "OPERATIVE_NOTE")
     surgical = bool(procedures)
-    terms = procedures or case["diagnoses"]          # medical management: match on diagnosis
+    terms = procedures or case["diagnoses"]
     matches = [match_term(cat, t, case["diagnoses"], context, case["patient"], surgical) for t in terms]
 
-    # Different wordings of one procedure must agree on one code.
+
     matched = [m for m in matches if m["status"] == "MATCHED"]
     codes = {m["candidates"][0]["procedure_code"] for m in matched}
     flags, selected = [], None
@@ -35,7 +35,7 @@ def evaluate(cat, case):
         if "vitrectomy" in m["normalized"]:
             flags.append("additional step documented (vitrectomy): check for a separate code or complication note")
 
-    # Safety checks. Any one of them sends the case to a person.
+
     doubts = []
     if len({m["laterality"] for m in matches if m["laterality"] in ("RIGHT", "LEFT")}) > 1:
         doubts.append("documents disagree on laterality (right vs left)")
@@ -47,7 +47,7 @@ def evaluate(cat, case):
     if doubts and status == "MATCHED":
         status = "NEEDS_REVIEW"
     if status != "MATCHED":
-        selected = None             # a package is kept only for a clean match
+        selected = None
     flags += doubts + [f for m in matches for f in m["flags"]]
 
     checklist, preauth = [], {"status": "unknown"}
@@ -66,7 +66,7 @@ def evaluate(cat, case):
     elif unsure:
         doc_status = "NEEDS_REVIEW"
     else:
-        doc_status = "KNOWN_REQUIREMENTS_MET"      # never "complete": package STG not loaded
+        doc_status = "KNOWN_REQUIREMENTS_MET"
     return {
         "hospital_name": case.get("hospital_name"), "medication_number": case.get("medication_number"),
         "engine_version": ENGINE_VERSION,
