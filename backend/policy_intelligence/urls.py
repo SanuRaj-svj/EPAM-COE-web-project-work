@@ -1,0 +1,92 @@
+from django.urls import path
+
+from .views import (
+    ClauseReviewView,
+    ExtractionJobDetailView,
+    PolicyClauseDetailView,
+    PolicyClauseEvidenceView,
+    PolicyClauseListView,
+    PolicyClauseSearchView,
+    PolicyDocumentCreateView,
+    PolicyDocumentCollectionView,
+    PolicyDocumentMetadataView,
+    PolicyDocumentExtractionView,
+    PolicyPendingReviewListView,
+    Team2PolicyClauseView,
+    PolicyListCreateView,
+    PolicyVersionListView,
+)
+
+
+urlpatterns = [
+    path(
+        "integrations/team2/clauses/",
+        Team2PolicyClauseView.as_view(),
+        name="policy-team2-clauses",
+    ),
+    path(
+        "policies/",
+        PolicyListCreateView.as_view(),
+        name="policy-list",
+    ),
+    path(
+        "policies/<int:policy_id>/documents/",
+        PolicyDocumentCreateView.as_view(),
+        name="policy-document-create",
+    ),
+    path(
+        "policies/<int:policy_id>/versions/",
+        PolicyVersionListView.as_view(),
+        name="policy-version-list",
+    ),
+    path(
+        "policies/<int:policy_id>/clauses/",
+        PolicyClauseListView.as_view(),
+        name="policy-clause-list",
+    ),
+    path(
+        "clauses/search/",
+        PolicyClauseSearchView.as_view(),
+        name="policy-clause-search",
+    ),
+    path(
+        "clauses/<str:clause_id>/",
+        PolicyClauseDetailView.as_view(),
+        name="policy-clause-detail",
+    ),
+    path(
+        "clauses/<str:clause_id>/evidence/",
+        PolicyClauseEvidenceView.as_view(),
+        name="policy-clause-evidence",
+    ),
+    path(
+        "extraction-jobs/<int:job_id>/",
+        ExtractionJobDetailView.as_view(),
+        name="policy-extraction-job",
+    ),
+    path(
+        "documents/<uuid:document_id>/clauses/review/",
+        ClauseReviewView.as_view(),
+        name="policy-clause-review",
+    ),
+    path(
+        "documents/<uuid:document_id>/review/",
+        PolicyPendingReviewListView.as_view(),
+        name="policy-pending-review",
+    ),
+    path(
+        "documents/<uuid:document_id>/extract/",
+        PolicyDocumentExtractionView.as_view(),
+        name="policy-document-extract",
+    ),
+    path(
+        "documents/",
+        PolicyDocumentCollectionView.as_view(),
+        name="policy-document-list",
+    ),
+    path(
+        "documents/<uuid:document_id>/",
+        PolicyDocumentMetadataView.as_view(),
+        name="policy-document-metadata",
+    ),
+]

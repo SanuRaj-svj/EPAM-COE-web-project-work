@@ -1,0 +1,23 @@
+--extra-index-url https://www.paddlepaddle.org.cn/packages/stable/cpu/
+Django>=5.2,<6.0
+djangorestframework>=3.16,<4.0
+psycopg[binary]>=3.2,<4.0
+python-dotenv>=1.0,<2.0
+tzdata>=2023.3
+supabase>=2.0,<3.0
+httpx==0.28.1
+google-genai>=3.7,<4.0
+pydantic>=2.10,<3.0
+PyMuPDF>=1.24
+pdfplumber>=0.11
+openpyxl>=3.1
+Pillow>=10.0
+numpy>=1.26,<2.0
+opencv-contrib-python==4.10.0.84
+pdf2image>=1.17
+paddlepaddle==3.2.0
+paddleocr==3.2.0
+pytest>=8.0,<10.0
+pytest-django>=4.9,<5.0
+gunicorn>=23.0,<24.0
+sentry-sdk>=2.0,<3.0

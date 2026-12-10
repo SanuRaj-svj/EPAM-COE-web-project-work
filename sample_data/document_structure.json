@@ -1,0 +1,153 @@
+{
+  "source_id": "icici_elevate_wording_001",
+  "source_file": "sample_data/source_documents/elevate-policy-wordings.pdf",
+  "source_status": "user_supplied_snapshot_origin_not_independently_verified",
+  "identity": {
+    "insurer_printed": "ICICI Lombard General Insurance Company Limited",
+    "product_printed": "Elevate",
+    "uin_printed": "ICIHLIP25048V042425",
+    "separate_version_label": null,
+    "effective_date": null
+  },
+  "file": {
+    "pdf_version": "1.4",
+    "page_count": 45,
+    "page_size_points": {
+      "width": 595.3,
+      "height": 841.9
+    },
+    "size_bytes": 891156,
+    "sha256": "46d61cbee18e10a56dca3ff4924290a5f48565d71eb91cce7e079d48015a61d8",
+    "metadata_title": null,
+    "metadata_author": null,
+    "creator": "Adobe InDesign 20.1 (Windows)",
+    "producer": "Adobe PDF Library 17.0",
+    "created_at": "2025-02-24T12:34:47+05:30",
+    "modified_at": "2025-02-24T12:34:49+05:30"
+  },
+  "contents": {
+    "explicit_table_of_contents_detected": false,
+    "pdf_bookmarks_detected": false,
+    "hierarchy_source": "Inferred from page headings and layout; confirm manually."
+  },
+  "sections": [
+    {
+      "id": "preamble_definitions",
+      "label": "Preamble and definitions",
+      "pdf_page_range": {
+        "start": 1,
+        "end": 6
+      },
+      "numbering": "Term-led definitions with nested roman/lettered items."
+    },
+    {
+      "id": "basic_cover",
+      "label": "Basic cover provisions",
+      "pdf_page_range": {
+        "start": 6,
+        "end": 15
+      },
+      "numbering": "Arabic-numbered benefits and nested sub-provisions."
+    },
+    {
+      "id": "optional_covers",
+      "label": "Add-ons / optional covers",
+      "pdf_page_range": {
+        "start": 16,
+        "end": 32
+      },
+      "numbering": "Numbered headings, reaching 32, with nested roman/lettered conditions and tabular provisions."
+    },
+    {
+      "id": "exclusions",
+      "label": "Exclusions",
+      "pdf_page_range": {
+        "start": 33,
+        "end": 35
+      },
+      "numbering": "Standard exclusions and numbered disease/procedure and general exclusion lists."
+    },
+    {
+      "id": "general_terms",
+      "label": "General terms and conditions",
+      "pdf_page_range": {
+        "start": 36,
+        "end": 41
+      },
+      "numbering": "Numbered terms; includes renewal, migration/portability, claims administration, and claim procedure."
+    },
+    {
+      "id": "annexure_i",
+      "label": "Annexure I: Ombudsman listing",
+      "pdf_page_range": {
+        "start": 42,
+        "end": 43
+      },
+      "numbering": "Roman-numeral annexure label."
+    },
+    {
+      "id": "annexure_ii",
+      "label": "Annexure II: non-payable items",
+      "pdf_page_range": {
+        "start": 44,
+        "end": 45
+      },
+      "numbering": "Roman-numeral annexure label; list/table layout."
+    }
+  ],
+  "page_extraction": {
+    "pages_with_selectable_text": 45,
+    "pages_with_no_selectable_text": [],
+    "pages_under_40_selectable_characters": [],
+    "classification": "Text-based PDF; embedded images occur on pages but selectable text is present throughout.",
+    "ocr_fallback_indicated": false
+  },
+  "table_detection": {
+    "library": "pdfplumber",
+    "library_version": "0.11.8",
+    "method": "find_tables",
+    "candidate_region_count": 29,
+    "candidate_regions_by_page": {
+      "7": 1,
+      "9": 3,
+      "11": 1,
+      "12": 1,
+      "13": 2,
+      "14": 2,
+      "17": 1,
+      "20": 1,
+      "22": 1,
+      "24": 1,
+      "27": 1,
+      "28": 1,
+      "31": 1,
+      "32": 1,
+      "38": 1,
+      "42": 2,
+      "43": 2,
+      "44": 3,
+      "45": 3
+    },
+    "caution": "Automated candidates can include false splits/merges; verify against rendered pages before treating them as semantic tables."
+  },
+  "cross_reference_observations": {
+    "explicit_internal_clause_cross_reference_pattern_detected": false,
+    "external_statutory_reference": {
+      "reference": "Section 56(1)",
+      "pdf_page": 2
+    },
+    "annexure_references": [
+      {
+        "annexure": "I",
+        "pdf_pages": [38, 42]
+      },
+      {
+        "annexure": "II",
+        "pdf_pages": [6, 22, 32, 40, 44]
+      }
+    ],
+    "named_cover_dependencies": true,
+    "link_resolution": "Requires human verification; no reliable document-wide reference pattern was found."
+  },
+  "review_note": "The printed UIN is present in the PDF text. The user-provided source-selection rationale reports a different UIN on a current product page; the cited URL returned HTTP 403, so version currency and official provenance remain unresolved."
+}

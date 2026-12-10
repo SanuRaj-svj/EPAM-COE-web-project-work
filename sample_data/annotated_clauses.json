@@ -1,0 +1,254 @@
+{
+  "source_id": "icici_elevate_wording_001",
+  "source_file": "sample_data/source_documents/elevate-policy-wordings.pdf",
+  "printed_uin": "ICIHLIP25048V042425",
+  "dataset_status": "candidate_annotations_pending_human_review",
+  "annotation_note": "Summaries are paraphrases, not verbatim policy wording. Verify each against the cited source page. These are not approved coverage interpretations.",
+  "annotations": [
+    {
+      "sample_id": "ELV-S001",
+      "source_locator": "Definitions: pre-existing disease term",
+      "category": "Pre-existing disease",
+      "summary_paraphrase": "Defines the policy term used to identify a condition that existed before the relevant coverage period.",
+      "source_pages": [4],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S002",
+      "source_locator": "Definitions: deductible term",
+      "category": "Deductible",
+      "summary_paraphrase": "Defines the deductible concept used by the policy's deductible-related provisions.",
+      "source_pages": [2],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S003",
+      "source_locator": "Definitions: co-payment term",
+      "category": "Co-payment",
+      "summary_paraphrase": "Defines the co-payment concept referenced by optional-cover terms.",
+      "source_pages": [1],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S004",
+      "source_locator": "Basic cover: in-patient treatment",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes the policy's in-patient treatment benefit and associated eligible expense categories.",
+      "source_pages": [6],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S005",
+      "source_locator": "Basic cover: day-care procedures/treatment",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes cover for listed day-care procedures and the policy's stated treatment conditions.",
+      "source_pages": [6, 7],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S006",
+      "source_locator": "Basic cover: pre-hospitalization medical expenses",
+      "category": "Coverage",
+      "summary_paraphrase": "Addresses eligible medical expenses incurred before an associated hospitalization, subject to the wording.",
+      "source_pages": [7],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S007",
+      "source_locator": "Basic cover: post-hospitalization medical expenses",
+      "category": "Coverage",
+      "summary_paraphrase": "Addresses eligible medical expenses incurred after an associated hospitalization, subject to the wording.",
+      "source_pages": [7],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S008",
+      "source_locator": "Basic cover: in-patient AYUSH hospitalization",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes the conditions under which in-patient AYUSH treatment is addressed by the policy.",
+      "source_pages": [7],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S009",
+      "source_locator": "Basic cover: domestic road ambulance",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes the domestic road ambulance benefit and its stated settlement conditions.",
+      "source_pages": [7, 8],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S010",
+      "source_locator": "Basic cover: donor expenses",
+      "category": "Coverage",
+      "summary_paraphrase": "Addresses certain medical expenses connected with an organ donor and transplant-related treatment.",
+      "source_pages": [8],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S011",
+      "source_locator": "Basic cover: domiciliary hospitalization",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes circumstances in which qualifying treatment at home is addressed as a policy benefit.",
+      "source_pages": [8],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S012",
+      "source_locator": "Benefit heading: loyalty bonus",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes an accumulated benefit and conditions governing its application and use.",
+      "source_pages": [8, 9],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S013",
+      "source_locator": "Benefit heading: reset benefit",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes a reset-related benefit and circumstances affecting when it is triggered or used.",
+      "source_pages": [9],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S014",
+      "source_locator": "Benefit heading: bariatric surgery cover",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes a bariatric surgery benefit with stated treatment and eligibility conditions.",
+      "source_pages": [9, 10],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S015",
+      "source_locator": "Benefit heading: hospitalization for surrogate mother",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes a hospitalization benefit relating to a surrogate mother, with conditions stated in the wording.",
+      "source_pages": [10],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S016",
+      "source_locator": "Benefit heading: hospitalization for oocyte donor",
+      "category": "Coverage",
+      "summary_paraphrase": "Describes a hospitalization benefit relating to an oocyte donor, subject to the wording's conditions.",
+      "source_pages": [10],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S017",
+      "source_locator": "Benefit heading: wellness program",
+      "category": "Other",
+      "summary_paraphrase": "Describes wellness-related services and program provisions distinct from direct treatment-expense cover.",
+      "source_pages": [11, 16],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S018",
+      "source_locator": "Optional cover: Jumpstart",
+      "category": "Exception",
+      "secondary_categories": ["Pre-existing disease", "Coverage"],
+      "summary_paraphrase": "Describes an optional condition-related cover that modifies the treatment of a named exclusion for stated circumstances.",
+      "source_pages": [17, 18],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S019",
+      "source_locator": "Optional cover: maternity benefit",
+      "category": "Coverage",
+      "secondary_categories": ["Waiting period"],
+      "summary_paraphrase": "Describes a maternity-related benefit with separate eligibility and waiting-period terms.",
+      "source_pages": [18, 19],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S020",
+      "source_locator": "Optional cover: critical illness",
+      "category": "Eligibility",
+      "secondary_categories": ["Coverage"],
+      "summary_paraphrase": "Lists covered critical-illness categories and states an age-related eligibility range in the heading.",
+      "source_pages": [24, 27],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S021",
+      "source_locator": "Optional cover: voluntary co-payment",
+      "category": "Co-payment",
+      "summary_paraphrase": "Describes an optional co-payment selection and provisions governing its application.",
+      "source_pages": [28],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S022",
+      "source_locator": "Optional cover: voluntary deductible",
+      "category": "Deductible",
+      "summary_paraphrase": "Describes an optional deductible selection and provisions governing its application.",
+      "source_pages": [28],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S023",
+      "source_locator": "Basic cover: room rent provisions",
+      "category": "Sub-limit",
+      "summary_paraphrase": "Contains room-category-related limits or restrictions affecting eligible hospitalization expenses.",
+      "source_pages": [6, 32],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S024",
+      "source_locator": "Optional covers: waiting-period reduction options",
+      "category": "Waiting period",
+      "summary_paraphrase": "Describes selectable options that alter specified waiting-period provisions, subject to the selected option's terms.",
+      "source_pages": [29, 30],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S025",
+      "source_locator": "Exclusions: pre-existing diseases",
+      "category": "Exclusion",
+      "secondary_categories": ["Pre-existing disease"],
+      "summary_paraphrase": "States the policy's pre-existing-disease exclusion and its relationship to separately described provisions.",
+      "source_pages": [33],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S026",
+      "source_locator": "Exclusions: specified disease/procedure waiting period",
+      "category": "Waiting period",
+      "summary_paraphrase": "Lists specified diseases or procedures subject to a stated waiting-period provision.",
+      "source_pages": [33, 34],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S027",
+      "source_locator": "Exclusions: hazardous or adventure sports",
+      "category": "Exclusion",
+      "summary_paraphrase": "Identifies hazardous or adventure-sport participation as an exclusion topic.",
+      "source_pages": [34],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S028",
+      "source_locator": "General terms: renewal",
+      "category": "Renewal",
+      "summary_paraphrase": "Describes renewal conditions and related terms for continuation of the policy.",
+      "source_pages": [37],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S029",
+      "source_locator": "Claims procedure: cashless settlement and preauthorization",
+      "category": "Preauthorization",
+      "secondary_categories": ["Claim process"],
+      "summary_paraphrase": "Describes the cashless request and preauthorization process, including required claim communications.",
+      "source_pages": [40, 41],
+      "review_status": "pending_human_review"
+    },
+    {
+      "sample_id": "ELV-S030",
+      "source_locator": "Claims procedure: reimbursement settlement and claim documents",
+      "category": "Claim process",
+      "summary_paraphrase": "Describes reimbursement-claim submission and supporting-document requirements.",
+      "source_pages": [41],
+      "review_status": "pending_human_review"
+    }
+  ]
+}

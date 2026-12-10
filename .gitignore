@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.sqlite3-journal
+backend_runtime.sqlite3
+media/
+staticfiles/
+OCR_reader/ocr_output/
+OCR_reader/pages/
+OCR_reader/snippets/
+OCR_reader/preprocessed/

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "insurer": "Generic Insurer A",
+      "fixture_type": "numbered",
+      "expected_clause_texts": [
+        "1.1 Coverage includes hospitalization.",
+        "2. The waiting period is 24 months."
+      ],
+      "expected_categories": {},
+      "expected_pages": {},
+      "expected_attributes": {},
+      "expected_relationship_pairs": []
+    },
+    {
+      "insurer": "Generic Insurer B",
+      "fixture_type": "unnumbered",
+      "expected_clause_texts": [
+        "Cosmetic surgery is excluded.",
+        "Hospital means an institution licensed for in-patient care."
+      ],
+      "expected_categories": {},
+      "expected_pages": {},
+      "expected_attributes": {},
+      "expected_relationship_pairs": []
+    }
+  ]
+}
