@@ -10,7 +10,7 @@ import numpy as np
 
 
 try:
-    load_document_pages
+    load_document_pages              
 except NameError:
     def load_document_pages(file_path, output_dir="pages"):
         p = Path(file_path)
@@ -29,7 +29,7 @@ except NameError:
         raise ValueError(f"Unsupported file type: {p.suffix}")
 
 
-
+                       
 def check_image_quality(image_path):
     img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
     if img is None:
@@ -55,7 +55,7 @@ def check_image_quality(image_path):
     }
 
 
-
+                                  
 def _estimate_skew_angle(gray, max_angle=15.0, work_width=1000):
     h, w = gray.shape
     scale = min(1.0, work_width / w)
@@ -101,17 +101,17 @@ def _remove_red_stamp(img_bgr, max_coverage=0.35, verbose=True):
             print(f"[stamp] mask covers {coverage:.0%} of the page -> treated as colour cast, skipped")
         return img_bgr
 
-
+                                               
     sub = img_bgr[::6, ::6]
     sub_mask = mask[::6, ::6] == 0
     paper = np.median(sub[sub_mask], axis=0) if sub_mask.any() else np.array([255, 255, 255])
 
-
+                                                                                
     fill = img_bgr.copy()
     fill[mask > 0] = paper.astype(np.uint8)
     scale = 0.25 if max(h, w) > 1600 else 1.0
     small = cv2.resize(fill, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else fill
-    k = max(15, (int(max(small.shape[:2]) / 60) | 1))
+    k = max(15, (int(max(small.shape[:2]) / 60) | 1))              
     bg_small = cv2.medianBlur(small, k)
     bg = cv2.resize(bg_small, (w, h), interpolation=cv2.INTER_LINEAR) if scale < 1 else bg_small
 
@@ -127,13 +127,13 @@ def remove_red_stamp_and_preprocess(image_path, output_path, verbose=True):
     if img is None:
         raise ValueError(f"Could not read image: {image_path}")
 
-
+                      
     img = _remove_red_stamp(img, verbose=verbose)
 
-
+                  
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
-
+                                          
     h, w = gray.shape
     scale = 0.25 if max(h, w) > 1200 else 1.0
     small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else gray
@@ -143,13 +143,13 @@ def remove_red_stamp_and_preprocess(image_path, output_path, verbose=True):
     bg = cv2.resize(bg_small, (w, h), interpolation=cv2.INTER_LINEAR) if scale < 1 else bg_small
     normalized = cv2.divide(gray, np.maximum(bg, 1), scale=255)
 
-
+                             
     denoised = cv2.fastNlMeansDenoising(normalized, None, h=10, templateWindowSize=7, searchWindowSize=21)
 
-
+              
     enhanced = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(denoised)
 
-
+                                  
     angle = _estimate_skew_angle(enhanced, max_angle=15.0)
     if abs(angle) >= 0.3:
         enhanced = _rotate(enhanced, angle)
@@ -161,7 +161,7 @@ def remove_red_stamp_and_preprocess(image_path, output_path, verbose=True):
     return str(output_path)
 
 
-
+                                            
 _CLINICAL_RE = re.compile(
     r"(?<![a-z])(?:diagnos\w*|procedure\w*|rx|tabs?|tablets?|inj|injections?|caps?|capsules?"
     r"|mg|ml|tds|bd|od|admit\w*|admission|discharge\w*|surg\w*)(?![a-z])",
@@ -189,13 +189,13 @@ def _is_noisy(text):
     s = "".join(text.split())
     if len(s) <= 1:
         return True
-    meaningful = sum(unicodedata.category(c)[0] in "LNM" for c in s)
+    meaningful = sum(unicodedata.category(c)[0] in "LNM" for c in s)                          
     return meaningful / len(s) < 0.5
 
 
-_ROUTING_THRESHOLDS = {
-    True: (0.90, 0.60),
-    False: (0.80, 0.50),
+_ROUTING_THRESHOLDS = {                                           
+    True: (0.90, 0.60),                              
+    False: (0.80, 0.50),                    
 }
 
 
@@ -207,7 +207,7 @@ def calibrate_and_route(text, raw_score):
     has_clinical_term = bool(_CLINICAL_RE.search(text))
     is_critical = has_clinical_term or has_date_pattern
 
-
+                                        
     calibrated = raw_score
     if has_clinical_term or _has_valid_date(text):
         calibrated = max(calibrated, min(0.99, calibrated + 0.03))
@@ -223,7 +223,7 @@ def calibrate_and_route(text, raw_score):
     else:
         routing = "HUMAN_REVIEW"
 
-
+                                                                           
     if routing == "AUTO":
         verified_status, blocked, downstream_value = "AUTO_ACCEPTED", False, text
     elif routing == "SUGGEST_CONFIRM":
@@ -241,7 +241,7 @@ def calibrate_and_route(text, raw_score):
     }
 
 
-
+                                          
 _OCR_ENGINE = None
 
 
@@ -266,8 +266,50 @@ def _get(res, key, default=None):
         return default
 
 
+SCHEMA_VERSION = "1.0"
+COORDINATE_SYSTEM = {
+    "type": "normalized",
+    "origin": "top_left",
+    "units": "ratio_0_to_1",
+    "reference_image": "preprocessed_page_image",
+    "geometry": "bounding_box_and_polygon",
+}
+
+
 def _poly_to_list(poly):
     return [[int(round(float(x))), int(round(float(y)))] for x, y in np.asarray(poly).reshape(-1, 2)]
+
+
+def _clamp01(value):
+    return min(1.0, max(0.0, float(value)))
+
+
+def _normalize_geometry(bounding_box, image_width_px, image_height_px):
+    if image_width_px <= 0 or image_height_px <= 0:
+        raise ValueError(f"Invalid preprocessed image dimensions: {image_width_px}x{image_height_px}")
+    if not bounding_box:
+        return {"x": 0.0, "y": 0.0, "width": 0.0, "height": 0.0, "polygon": []}
+
+    polygon = [
+        [
+            round(_clamp01(pt[0] / image_width_px), 6),
+            round(_clamp01(pt[1] / image_height_px), 6),
+        ]
+        for pt in bounding_box
+    ]
+    xs = [pt[0] for pt in polygon]
+    ys = [pt[1] for pt in polygon]
+    x = round(_clamp01(min(xs)), 6)
+    y = round(_clamp01(min(ys)), 6)
+    width = round(_clamp01(min(1.0 - x, max(xs) - min(xs))), 6)
+    height = round(_clamp01(min(1.0 - y, max(ys) - min(ys))), 6)
+    return {
+        "x": x,
+        "y": y,
+        "width": width,
+        "height": height,
+        "polygon": polygon,
+    }
 
 
 def _save_snippet(gray_img, poly_pts, path, pad=6):
@@ -282,7 +324,7 @@ def _save_snippet(gray_img, poly_pts, path, pad=6):
     return str(path)
 
 
-def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None):
+def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None, claim_document_id=None):
     engine = ocr_engine or get_ocr_engine()
     out_dir = Path(output_dir)
     snippet_dir = out_dir / "snippets"
@@ -291,6 +333,7 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
         d.mkdir(parents=True, exist_ok=True)
 
     doc_id = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(file_path).stem)
+    resolved_claim_doc_id = str(claim_document_id) if claim_document_id else doc_id
     page_paths = load_document_pages(file_path, out_dir / "pages")
 
     pages_out, safe_lines, raw_lines = [], [], []
@@ -298,22 +341,25 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
     held_by_rfi = 0
 
     for page_no, page_path in enumerate(page_paths, start=1):
-        quality = check_image_quality(page_path)
+        quality = check_image_quality(page_path)                                             
         clean_path = str(clean_dir / f"{doc_id}_p{page_no}_clean.png")
         remove_red_stamp_and_preprocess(page_path, clean_path)
         clean_gray = cv2.imread(clean_path, cv2.IMREAD_GRAYSCALE)
+        if clean_gray is None:
+            raise ValueError(f"Could not read preprocessed image: {clean_path}")
+        image_height_px, image_width_px = (int(v) for v in clean_gray.shape[:2])
 
         blocks = []
         for res in engine.predict(clean_path):
             texts = list(_get(res, "rec_texts", []))
             scores = list(_get(res, "rec_scores", []))
             polys = _get(res, "dt_polys", None)
-            if polys is None or len(polys) != len(texts):
+            if polys is None or len(polys) != len(texts):                             
                 polys = _get(res, "rec_polys", [])
 
             for text, score, poly in zip(texts, scores, polys):
                 if not str(text).strip():
-                    continue
+                    continue                                                                          
                 block_id = len(blocks) + 1
                 routed = calibrate_and_route(str(text), score)
 
@@ -323,8 +369,13 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
                         clean_gray, poly, snippet_dir / f"{doc_id}_p{page_no}_b{block_id}.png"
                     )
 
+                bounding_box = _poly_to_list(poly)
+                geom = _normalize_geometry(bounding_box, image_width_px, image_height_px)
+                evidence_id = f"{resolved_claim_doc_id}:p{page_no}:b{block_id}"
+
                 blocks.append({
                     "block_id": block_id,
+                    "evidence_id": evidence_id,
                     "raw_text": str(text),
                     "downstream_value": routed["downstream_value"],
                     "verified_status": routed["verified_status"],
@@ -333,11 +384,16 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
                     "calibrated_confidence": routed["calibrated_score"],
                     "routing_decision": routed["routing_decision"],
                     "blocked_downstream": routed["blocked_downstream"],
-                    "bounding_box": _poly_to_list(poly),
+                    "bounding_box": bounding_box,
+                    "x": geom["x"],
+                    "y": geom["y"],
+                    "width": geom["width"],
+                    "height": geom["height"],
+                    "polygon": geom["polygon"],
                     "cropped_snippet_path": snippet_path,
                 })
 
-
+                                           
         total = len(blocks)
         n_human = sum(b["routing_decision"] == "HUMAN_REVIEW" for b in blocks)
         ratio = (n_human / total) if total else 1.0
@@ -350,7 +406,7 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
             rfi_reasons.append(f"HUMAN_REVIEW_RATIO_{ratio:.2f}_EXCEEDS_0.40")
         page_action = "TRIGGER_PAGE_RFI_RESCAN" if rfi_reasons else "PARTIAL_OR_FULL_EXTRACTION"
 
-
+                                                                                   
         if page_action == "TRIGGER_PAGE_RFI_RESCAN":
             for b in blocks:
                 if b["routing_decision"] == "AUTO":
@@ -367,6 +423,8 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
 
         pages_out.append({
             "page_number": page_no,
+            "image_width_px": image_width_px,
+            "image_height_px": image_height_px,
             "quality_metrics": quality,
             "page_action": page_action,
             "rfi_reasons": rfi_reasons,
@@ -374,7 +432,7 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
             "text_blocks": blocks,
         })
 
-
+                               
     rfi_pages = sum(p["page_action"] == "TRIGGER_PAGE_RFI_RESCAN" for p in pages_out)
     if rfi_pages and rfi_pages == len(pages_out):
         status = "RFI_RESCAN_REQUIRED"
@@ -386,6 +444,9 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
         status = "AUTO_COMPLETE"
 
     result = {
+        "schema_version": SCHEMA_VERSION,
+        "coordinate_system": dict(COORDINATE_SYSTEM),
+        "claim_document_id": resolved_claim_doc_id,
         "document_id": doc_id,
         "source_file": str(file_path),
         "total_pages": len(pages_out),
@@ -401,3 +462,4 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
         json.dump(result, f, ensure_ascii=False, indent=2)
     print(f"Saved JSON contract -> {json_path}")
     return result
+

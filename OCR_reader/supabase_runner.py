@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .ocr_pipeline import get_ocr_engine, process_document_to_json
+from .ocr_pipeline import COORDINATE_SYSTEM, SCHEMA_VERSION, get_ocr_engine, process_document_to_json
 
 supabase = None
 
@@ -19,12 +19,12 @@ TMP_ROOT = Path(os.getenv("OCR_TMP_DIR") or (Path(tempfile.gettempdir()) / "ocr_
 
 SUPPORTED_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
 
-
+                                    
 STAGE_PENDING_OCR = "PENDING_OCR"
 STAGE_PENDING_PII = "PENDING_PII"
 STAGE_RFI_RESCAN = "RFI_RESCAN_REQUIRED"
 
-
+                                          
 DOC_PENDING_OCR = "PENDING_OCR"
 DOC_PENDING_PII = "PENDING_PII"
 DOC_RFI = "RFI_BLURRY_SCAN"
@@ -32,7 +32,7 @@ DOC_FAILED = "FAILED"
 _NON_CACHEABLE_STATUSES = {DOC_PENDING_OCR, "OCR_PROCESSING", DOC_FAILED}
 
 
-
+                  
 def _g(obj, key, default=None):
     if isinstance(obj, dict):
         return obj.get(key, default)
@@ -73,7 +73,7 @@ def _annotate(doc, **extra):
 
 
 def _clean_error(e):
-    return " ".join(f"{type(e).__name__}: {e}".split())[:300]
+    return " ".join(f"{type(e).__name__}: {e}".split())[:300]  
 
 
 def _upload_png(bucket, key, data, retries=3):
@@ -90,7 +90,7 @@ def _upload_png(bucket, key, data, retries=3):
                 raise
             time.sleep(1.5 * attempt)
 
-
+                                       
 _CATEGORY_LEXICON = {
     "DISCHARGE_SUMMARY": {
         r"discharge\s+(?:summary|card|advice|medications?|instructions?)": 5,
@@ -132,7 +132,7 @@ _CATEGORY_RE = {
     cat: [(re.compile(p, re.IGNORECASE), w) for p, w in patterns.items()]
     for cat, patterns in _CATEGORY_LEXICON.items()
 }
-_MIN_CATEGORY_SCORE = 3
+_MIN_CATEGORY_SCORE = 3      
 
 
 def guess_document_category(text):
@@ -148,7 +148,7 @@ def guess_document_category(text):
     return best_cat if best >= _MIN_CATEGORY_SCORE else "CLINICAL_NOTE"
 
 
-
+                              
 def fetch_cases_to_process(case_numbers=None):
     cols = "case_id, case_number, pipeline_stage"
     if case_numbers:
@@ -176,7 +176,7 @@ def fetch_case_documents(case_id):
             .execute().data or [])
 
 
-
+                  
 def _remote_size(raw_path, size_index):
     folder, name = posixpath.split(raw_path)
     if folder not in size_index:
@@ -201,6 +201,53 @@ def _download_raw(raw_path):
     return supabase.storage.from_(RAW_BUCKET).download(raw_path)
 
 
+                                                      
+def _has_valid_geometry_contract(doc, expected_claim_document_id=None):
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("schema_version") != SCHEMA_VERSION:
+        return False
+    if doc.get("coordinate_system") != COORDINATE_SYSTEM:
+        return False
+    claim_doc_id = doc.get("claim_document_id")
+    if not isinstance(claim_doc_id, str) or not claim_doc_id:
+        return False
+    if expected_claim_document_id is not None and claim_doc_id != str(expected_claim_document_id):
+        return False
+
+    pages = doc.get("pages")
+    if not isinstance(pages, list):
+        return False
+
+    for page in pages:
+        if not isinstance(page, dict):
+            return False
+        w = page.get("image_width_px")
+        h = page.get("image_height_px")
+        if not isinstance(w, int) or isinstance(w, bool) or w <= 0:
+            return False
+        if not isinstance(h, int) or isinstance(h, bool) or h <= 0:
+            return False
+        blocks = page.get("text_blocks")
+        if not isinstance(blocks, list):
+            return False
+        page_no = page.get("page_number")
+        for block in blocks:
+            if not isinstance(block, dict):
+                return False
+            if "block_id" not in block or "bounding_box" not in block:
+                return False
+            expected_ev_id = f"{claim_doc_id}:p{page_no}:b{block['block_id']}"
+            if block.get("evidence_id") != expected_ev_id:
+                return False
+            for key in ("x", "y", "width", "height"):
+                val = block.get(key)
+                if not isinstance(val, (int, float)) or isinstance(val, bool) or not (0.0 <= val <= 1.0):
+                    return False
+            if not isinstance(block.get("polygon"), list):
+                return False
+    return True
+
 
 def _is_cache_candidate(row):
     j = row.get("raw_ocr_json")
@@ -209,6 +256,7 @@ def _is_cache_candidate(row):
         and "document_id" in j and "pages" in j
         and row.get("processing_status") not in _NON_CACHEABLE_STATUSES
         and row.get("source_size_bytes") is not None
+        and _has_valid_geometry_contract(j, expected_claim_document_id=row.get("doc_id"))
     )
 
 
@@ -255,16 +303,16 @@ def _process_one_document(row, case_number, size_index, force=False):
     safe_case = _safe_name(case_number)
     data = None
 
-
+                                                                  
     if not force and _is_cache_candidate(row):
         remote_size = _remote_size(raw_path, size_index)
-        if remote_size is None:
+        if remote_size is None:                       
             data = _download_raw(raw_path)
             remote_size = len(data)
         if remote_size == row["source_size_bytes"]:
             cached = row["raw_ocr_json"]
             cat = guess_document_category(cached.get("full_raw_audit_text", ""))
-            if cached.get("detected_doc_category") != cat:
+            if cached.get("detected_doc_category") != cat:        
                 cached = _annotate(cached, detected_doc_category=cat)
                 supabase.table("claim_documents").update(
                     {"raw_ocr_json": cached}
@@ -281,10 +329,13 @@ def _process_one_document(row, case_number, size_index, force=False):
         work_dir.mkdir(parents=True, exist_ok=True)
         local_file.write_bytes(data)
 
-        engine = get_ocr_engine()
+        engine = get_ocr_engine()          
         t0 = time.perf_counter()
         result = process_document_to_json(
-            str(local_file), output_dir=str(work_dir / "ocr_output"), ocr_engine=engine
+            str(local_file),
+            output_dir=str(work_dir / "ocr_output"),
+            ocr_engine=engine,
+            claim_document_id=row["doc_id"],
         )
         gpu_time = time.perf_counter() - t0
 
@@ -300,7 +351,7 @@ def _process_one_document(row, case_number, size_index, force=False):
             for b in page["text_blocks"]:
                 snip = b.get("cropped_snippet_path")
                 if not snip:
-                    continue
+                    continue                                                                 
                 if Path(snip).exists():
                     key = f"{safe_case}/snippets/{Path(snip).name}"
                     _upload_png(PREVIEW_BUCKET, key, Path(snip).read_bytes())
@@ -321,12 +372,12 @@ def _process_one_document(row, case_number, size_index, force=False):
         return {"status": "SUCCESS", "doc": doc, "gpu_time": gpu_time, "snippets_uploaded": n_snippets}
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
-
+                                                                                 
         for leftover in Path("pages").glob(f"{local_file.stem}_page_*.png"):
             leftover.unlink(missing_ok=True)
 
 
-
+                                             
 def _build_case_bundle(case_id, documents, failed_docs):
     """`documents` is a list of (file_name, doc_dict) pairs; the bundle itself only stores doc_dicts."""
     audit = {"AUTO": 0, "SUGGEST_CONFIRM": 0, "HUMAN_REVIEW": 0, "auto_blocks_held_by_page_rfi": 0}
@@ -386,7 +437,7 @@ def _next_pipeline_stage(bundle):
     return STAGE_PENDING_PII
 
 
-
+                 
 def run_supabase_batch_pipeline(supabase_client, case_numbers=None, force_reprocess=False):
     global supabase
     supabase = supabase_client
@@ -411,7 +462,7 @@ def run_supabase_batch_pipeline(supabase_client, case_numbers=None, force_reproc
     }
     print(f"Found {len(cases)} case(s) waiting for OCR")
     batch_t0 = time.perf_counter()
-    size_index = {}
+    size_index = {}                                                                  
 
     for c_idx, case in enumerate(cases, start=1):
         case_uuid, case_number = case["case_id"], case["case_number"]
@@ -448,7 +499,7 @@ def run_supabase_batch_pipeline(supabase_client, case_numbers=None, force_reproc
                 print(f"    SKIPPED: {entry['error']}")
 
             elif doc_id in seen_ids:
-
+                                                                                                
                 entry.update(status="SKIPPED_DUPLICATE_ID",
                              error=f"document_id '{doc_id}' already used by {seen_ids[doc_id]}; rename this file")
                 manifest["skipped"] += 1
@@ -474,7 +525,7 @@ def run_supabase_batch_pipeline(supabase_client, case_numbers=None, force_reproc
                     manifest["cached" if out["status"] == "CACHED" else "ocr_run"] += 1
                     if out["status"] == "CACHED":
                         print("    CACHED: raw_ocr_json reused (size unchanged); OCR skipped")
-                except Exception as e:
+                except Exception as e:                                                          
                     entry.update(status="FAILED", error=_clean_error(e))
                     manifest["failed"] += 1
                     failed_docs.append({"file_name": file_name, "status": "FAILED", "error": entry["error"]})
@@ -489,7 +540,7 @@ def run_supabase_batch_pipeline(supabase_client, case_numbers=None, force_reproc
             case_entry["documents"].append(entry)
             manifest["total_processing_time_sec"] = round(time.perf_counter() - batch_t0, 2)
 
-
+                                        
         bundle = _json_safe(_build_case_bundle(case_number, documents, failed_docs))
         next_stage = _next_pipeline_stage(bundle)
         case_update = {
@@ -517,7 +568,7 @@ def run_supabase_batch_pipeline(supabase_client, case_numbers=None, force_reproc
     return manifest
 
 
-
+                          
 def _print_table(headers, rows):
     widths = [max(len(h), *(len(r[i]) for r in rows)) if rows else len(h) for i, h in enumerate(headers)]
     sep = "-+-".join("-" * w for w in widths)
@@ -549,7 +600,7 @@ def print_batch_summary(manifest):
     width = _print_table(headers, rows)
     print("=" * width)
 
-
+                                
     case_rows = []
     for c in manifest["cases"]:
         a = c["audit_summary"] or {}
@@ -567,3 +618,4 @@ def print_batch_summary(manifest):
         for d in c["documents"]:
             if d["error"]:
                 print(f"  ! {c['case_number']} / {d['file_name']}: {d['error']}")
+
