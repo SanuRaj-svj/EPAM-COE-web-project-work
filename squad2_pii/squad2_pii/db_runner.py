@@ -9,21 +9,28 @@ This file does NOT change pii_shield.py. It only:
              masked PNGs to 'processed-previews/masked/...',
              claims_cases.sanitized_master_bundle_json / pii_audit_summary / pipeline_stage.
 
-Run (from the squad2_pii/ folder):
+Run from the repository root (credentials come from the environment or a .env file, see _load_env):
     export SUPABASE_URL="https://xxxx.supabase.co"
     export SUPABASE_SERVICE_KEY="<service_role key>"
-    python db_runner.py                       # every case at pipeline_stage = PENDING_PII
-    python db_runner.py PA-2026-TEST01        # only these case numbers
-    python db_runner.py --dry-run             # do everything except write to Supabase
+    python -m squad2_pii.db_runner                    # every case at pipeline_stage = PENDING_PII
+    python -m squad2_pii.db_runner PA-2026-TEST01     # only these case numbers
+    python -m squad2_pii.db_runner --dry-run          # do everything except write to Supabase
+(`python db_runner.py` from inside squad2_pii/ also works.)
+
+A document that needs human review is NOT advanced: it stays at PENDING_PII and its case is not moved on.
 """
 import os
 import re
+import shutil
 import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import pii_shield
+try:
+    from . import pii_shield
+except ImportError:          # run as a plain script from inside squad2_pii/
+    import pii_shield
 
 PREVIEW_BUCKET = "processed-previews"
 STAGE_IN, STAGE_OUT = "PENDING_PII", "PENDING_FHIR"
@@ -38,9 +45,30 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _env_file_candidates():
+    here = Path(__file__).resolve().parent
+    return [Path.cwd() / ".env", here / ".env", here.parent / ".env", here.parent.parent / ".env"]
+
+
+def _load_env():
+    """Load the first .env found (working dir, this folder, then its parents). Variables already
+    exported in the shell win. python-dotenv is optional at runtime: without it only the real
+    environment is used."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        print("[warn] python-dotenv not installed; using exported environment variables only.",
+              file=sys.stderr)
+        return None
+    for candidate in _env_file_candidates():
+        if candidate.is_file():
+            load_dotenv(candidate)
+            return candidate
+    return None
+
+
 def connect():
-    from dotenv import load_dotenv
-    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+    _load_env()
     from supabase import create_client
     url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_KEY")
     if not url or not key:
@@ -82,8 +110,38 @@ def localise_images(sb, raw_doc, tmp):
 
 
 
+def reader_ocr_text(image_path):
+    """Re-read a masked page with the Reader's own OCR engine (PaddleOCR)."""
+    from OCR_reader.ocr_pipeline import get_ocr_engine
+    texts = []
+    for res in get_ocr_engine().predict(image_path):
+        texts += [str(t) for t in (res["rec_texts"] if "rec_texts" in res else [])]
+    return "\n".join(texts)
+
+
+def verifiers():
+    """OCR engines for the optional image check: the Reader's PaddleOCR when the OCR_reader package is
+    importable, and Tesseract when its binary is on PATH. Several engines are all consulted, so a region
+    one engine cannot read but another can still fails the image. Raises if none is available."""
+    engines = []
+    try:
+        import OCR_reader.ocr_pipeline  # noqa: F401
+        engines.append(reader_ocr_text)
+    except ImportError:
+        pass
+    if shutil.which("tesseract"):
+        engines.append(pii_shield.tesseract_ocr_text)
+    if not engines:
+        raise RuntimeError("image verification needs the OCR_reader package or the tesseract binary "
+                           "(or set PII_VERIFY_IMAGES=0 to skip it)")
+    return engines
+
+
 def run_squad2(raw_doc, case_number, img_dir):
-    out = pii_shield.shield_document(raw_doc, include_held=False, image_out_dir=img_dir)
+    """Every masked image is re-read by the available OCR engines and withheld if PII is still legible.
+    Set PII_VERIFY_IMAGES=0 to switch that off (not recommended)."""
+    verify = verifiers() if os.getenv("PII_VERIFY_IMAGES") != "0" else None
+    out = pii_shield.shield_document(raw_doc, include_held=False, image_out_dir=img_dir, verify_ocr=verify)
     out["case_id"] = case_number
     return out
 
@@ -144,6 +202,7 @@ def save_case(sb, case_uuid, case_number, outs, dry):
 
 
 def run(sb, case_numbers=None, dry=False):
+    pii_shield.ensure_ner(os.getenv("PII_ALLOW_NO_NER") == "1")   # fail closed without the NER model
     cases = fetch_cases(sb, case_numbers)
     if not cases:
         stages = sb.table("claims_cases").select("case_number, pipeline_stage").execute().data
@@ -151,7 +210,7 @@ def run(sb, case_numbers=None, dry=False):
         for r in stages:
             print(f"  {r['case_number']}: {r['pipeline_stage']}")
         return
-    for case in fetch_cases(sb, case_numbers):
+    for case in cases:
         cn, cu = case["case_number"], case["case_id"]
         print(f"\nCASE {cn}")
         outs, all_ok = [], True
