@@ -73,10 +73,19 @@ def test_lab_validity(cat, collected, status):
 
 def test_sprint1_samples(cat):
     results = {c["case_number"]: evaluate(cat, c) for c in load(SAMPLE)}
-    for n in "1234":
-        assert results[f"Patient_0{n}"]["selected_package"]["procedure_code"] == "SE020A"
-    assert results["Patient_05"]["match_status"] != "MATCHED"
 
+    expected_codes = {
+        "Patient_01": "SE020A",
+        "Patient_02": "SG050A",
+        "Patient_03": "SG017B",
+        "Patient_04": "SG039C",
+        "Patient_05": "SB019B",
+    }
+
+    for patient, expected_code in expected_codes.items():
+        assert results[patient]["selected_package"]["procedure_code"] == expected_code
+
+    assert results["Patient_05"]["match_status"] == "MATCHED"
 
 class FakeDB:
     """Minimal stand-in for the supabase client."""

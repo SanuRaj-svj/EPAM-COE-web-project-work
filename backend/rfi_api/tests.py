@@ -115,7 +115,11 @@ class GenerateRFITests(SimpleTestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.data["status"], "CASE_NOT_READY")
 
-    def test_health_check_does_not_require_api_key(self):
+    @patch("rfi_api.views.connection")
+    def test_health_check_does_not_require_api_key(self, mocked_connection):
+        mocked_connection.cursor.return_value.__enter__.return_value.execute.return_value = None
+
         response = APIClient().get("/api/health/")
+
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["status"], "healthy")

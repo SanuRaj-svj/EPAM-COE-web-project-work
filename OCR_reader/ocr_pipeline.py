@@ -438,7 +438,13 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
         status = "RFI_RESCAN_REQUIRED"
     elif rfi_pages:
         status = "PARTIAL_RFI_RESCAN"
-    elif summary["HUMAN_REVIEW"] or summary["SUGGEST_CONFIRM"]:
+    elif any(
+        b.get("routing_decision") in {"HUMAN_REVIEW", "SUGGEST_CONFIRM"}
+        and not b.get("human_review")
+        and sum(ch.isalnum() for ch in str(b.get("raw_text") or "")) >= 2
+        for page in pages_out
+        for b in page["text_blocks"]
+    ):
         status = "PENDING_HUMAN_REVIEW"
     else:
         status = "AUTO_COMPLETE"
