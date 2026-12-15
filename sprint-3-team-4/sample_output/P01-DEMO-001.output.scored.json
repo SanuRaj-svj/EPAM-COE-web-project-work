@@ -1,0 +1,31 @@
+{
+    "case_number": "P01-DEMO-001",
+    "source_file": "P01-DEMO-001.output.json",
+    "admissibility_confidence_score": 43.33,
+    "score_range": "0-100",
+    "calculation_method": "ALL_COMPONENTS_INCLUDED",
+    "component_scores": {
+        "policy_compliance": {
+            "score": 20,
+            "maximum": 40
+        },
+        "evidence_availability": {
+            "score": 7,
+            "maximum": 35
+        },
+        "clinical_finding_matches": {
+            "score": 16.33,
+            "maximum": 25,
+            "eligible_findings": 3
+        }
+    },
+    "justification": {
+        "policy_compliance_points": 20,
+        "evidence_availability_points": 7,
+        "clinical_evidence_strength_points": 13.0,
+        "clinical_clause_match_points": 3.33
+    },
+    "flags": [
+        "CITATION_VERIFICATION_UNAVAILABLE"
+    ]
+}

@@ -1,0 +1,29 @@
+{
+    "case_number": "SP-02-001",
+    "source_file": "SP-02-001.output.json",
+    "admissibility_confidence_score": 33.0,
+    "score_range": "0-100",
+    "calculation_method": "ALL_COMPONENTS_INCLUDED",
+    "component_scores": {
+        "policy_compliance": {
+            "score": 0,
+            "maximum": 40
+        },
+        "evidence_availability": {
+            "score": 11,
+            "maximum": 35
+        },
+        "clinical_finding_matches": {
+            "score": 22.0,
+            "maximum": 25,
+            "eligible_findings": 2
+        }
+    },
+    "justification": {
+        "policy_compliance_points": 0,
+        "evidence_availability_points": 11,
+        "clinical_evidence_strength_points": 12.0,
+        "clinical_clause_match_points": 10.0
+    },
+    "flags": []
+}
