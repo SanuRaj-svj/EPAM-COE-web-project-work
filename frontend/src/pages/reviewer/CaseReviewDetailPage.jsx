@@ -283,7 +283,7 @@ export default function CaseReviewDetailPage() {
           <dl className="detail-grid">
             <div className="detail-item">
               <dt>Insurance Company</dt>
-              <dd>{displayText(policy.insurer)}</dd>
+              <dd>{displayText(policy.insurer || caseInfo.insurer_name)}</dd>
             </div>
             <div className="detail-item">
               <dt>Policy Name / Product</dt>

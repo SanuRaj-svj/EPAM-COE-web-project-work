@@ -443,10 +443,14 @@ class UploaderEndToEndWorkflowTests(TestCase):
         self.assertEqual(len(resp.data["documents"]), 3)
         self.assertEqual(len(resp.data["jobs"]), 3)
 
-        # Actor & hospital must match authenticated coordinator
+        # Actor matches authenticated coordinator; org name ("City Hospital") maps to
+        # hospital_name and never silently populates hospital_reg_no unless provided.
         case_row = self.sb.tables["claims_cases"][0]
         self.assertEqual(case_row["uploaded_by_reviewer_id"], self.uploader_id)
-        self.assertEqual(case_row["hospital_reg_no"], "City Hospital")
+        self.assertIsNone(case_row.get("hospital_reg_no"))
+        ctx = (case_row.get("case_audit_summary") or {}).get("case_context") or {}
+        self.assertEqual(ctx.get("hospital_name"), "City Hospital")
+        self.assertEqual(ctx.get("organization_type"), "HOSPITAL")
         for doc in self.sb.tables["claim_documents"]:
             self.assertEqual(doc["uploaded_by_reviewer_id"], self.uploader_id)
 

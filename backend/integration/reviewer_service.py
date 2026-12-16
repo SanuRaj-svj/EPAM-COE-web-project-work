@@ -8,6 +8,8 @@ import uuid
 from policy_intelligence.models import PolicyClause, PolicyDocument
 from policy_intelligence.serializers import PolicyClauseSerializer
 
+from integration.org_utils import is_insurer_name
+
 ROOT = Path(__file__).resolve().parents[2]
 SPRINT3_TEAM2_DIR = ROOT / "sprint-3-team-2"
 SPRINT3_TEAM4_DIR = ROOT / "sprint-3-team-4"
@@ -240,6 +242,50 @@ def _has_team1_2_4_results(
     return True
 
 
+def _resolve_insurer_and_hospital(
+    case_row: dict[str, Any],
+    *,
+    policy_meta: dict[str, Any] | None = None,
+) -> dict[str, str | None]:
+    """Resolve distinct insurer_name, hospital_name, and hospital_reg_no without
+    ever exposing an insurer name or coordinator org as hospital info.
+    """
+    audit = case_row.get("case_audit_summary") if isinstance(case_row.get("case_audit_summary"), dict) else {}
+    ctx = audit.get("case_context") if isinstance(audit.get("case_context"), dict) else {}
+    s2 = audit.get("sprint2_team2") if isinstance(audit.get("sprint2_team2"), dict) else {}
+    s2_out = s2.get("output") if isinstance(s2.get("output"), dict) else {}
+
+    ctx_insurer = str(ctx.get("insurer_name") or "").strip() or None
+    policy_insurer = str((policy_meta or {}).get("insurer") or "").strip() or None
+
+    raw_reg = str(case_row.get("hospital_reg_no") or "").strip() or None
+    reg_is_insurer = bool(
+        raw_reg
+        and (
+            is_insurer_name(raw_reg)
+            or (ctx_insurer and raw_reg.lower() == ctx_insurer.lower())
+            or (policy_insurer and raw_reg.lower() == policy_insurer.lower())
+        )
+    )
+    inferred_insurer = raw_reg if (raw_reg and is_insurer_name(raw_reg)) else None
+    hospital_reg_no = None if reg_is_insurer else raw_reg
+
+    ctx_hospital = str(ctx.get("hospital_name") or "").strip() or None
+    s2_hospital = str(s2_out.get("hospital_name") or "").strip() or None
+    hospital_name = None
+    for candidate in (ctx_hospital, s2_hospital):
+        if candidate and not is_insurer_name(candidate):
+            hospital_name = candidate
+            break
+
+    insurer_name = ctx_insurer or policy_insurer or inferred_insurer
+    return {
+        "insurer_name": insurer_name,
+        "hospital_name": hospital_name,
+        "hospital_reg_no": hospital_reg_no,
+    }
+
+
 def _build_team2_raw_case(
     case_row: dict[str, Any],
     docs: list[dict[str, Any]],
@@ -248,9 +294,10 @@ def _build_team2_raw_case(
     if not isinstance(bundle, dict) or ("diagnoses" not in bundle and "procedures" not in bundle):
         return None
     audit = case_row.get("case_audit_summary") if isinstance(case_row.get("case_audit_summary"), dict) else {}
+    identity = _resolve_insurer_and_hospital(case_row)
     return {
         "case_number": case_row.get("case_number") or str(case_row.get("case_id")),
-        "hospital": case_row.get("hospital_reg_no") or None,
+        "hospital": identity["hospital_name"],
         "admission_date": bundle.get("admission_date") or case_row.get("admission_date"),
         "discharge_date": bundle.get("discharge_date") or case_row.get("discharge_date"),
         "diagnoses": list(bundle.get("diagnoses") or []),
@@ -485,12 +532,15 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
 
         pv = (team2_out or {}).get("policy_verification") or {}
         score = team4_out.get("admissibility_confidence_score") if has_ready_results and team4_out else None
+        identity = _resolve_insurer_and_hospital(c, policy_meta=policy_meta)
 
         items.append({
             "case_id": cid,
             "case_number": c.get("case_number"),
             "patient_pseudo_id": c.get("patient_pseudo_id"),
-            "hospital_reg_no": c.get("hospital_reg_no"),
+            "insurer_name": identity["insurer_name"],
+            "hospital_name": identity["hospital_name"],
+            "hospital_reg_no": identity["hospital_reg_no"],
             "package_code": (
                 c.get("package_code")
                 or (pv.get("package") or {}).get("package_code")
@@ -607,6 +657,7 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
 
     score = team4_output.get("admissibility_confidence_score") if reviewer_status == REVIEWER_STATUS_READY and team4_output else None
     reviewer_decision = audit.get("reviewer_decision") if isinstance(audit.get("reviewer_decision"), dict) else None
+    identity = _resolve_insurer_and_hospital(case_row, policy_meta=policy_meta)
 
     return {
         "case": {
@@ -622,10 +673,11 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
             "patient_age": sprint2_patient.get("age") if sprint2_patient.get("age") is not None else case_context.get("patient_age"),
             "patient_gender": case_row.get("patient_gender") or sprint2_patient.get("sex"),
             "contact_details": None,
+            "insurer_name": identity["insurer_name"],
             "policy_number": case_context.get("policy_number") or case_row.get("policy_number"),
             "sum_insured": case_context.get("sum_insured"),
-            "hospital_name": sprint2_output.get("hospital_name") or case_row.get("hospital_reg_no"),
-            "hospital_reg_no": case_row.get("hospital_reg_no"),
+            "hospital_name": identity["hospital_name"],
+            "hospital_reg_no": identity["hospital_reg_no"],
             "doctor_reg_no": case_row.get("doctor_reg_no"),
             "package_code": (
                 case_row.get("package_code")
@@ -651,6 +703,7 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
         },
         "policy": {
             **policy_meta,
+            "insurer": identity["insurer_name"],
             "clauses": team1_clauses,
         },
         "team2_matching": team2_output,

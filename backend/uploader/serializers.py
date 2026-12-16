@@ -5,6 +5,14 @@ class CaseUploadSerializer(serializers.Serializer):
     case_number = serializers.CharField(required=True, max_length=50, trim_whitespace=True)
     patient_pseudo_id = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     patient_gender = serializers.CharField(required=False, allow_blank=True, max_length=20, trim_whitespace=True)
+    organization_type = serializers.ChoiceField(
+        choices=("HOSPITAL", "INSURER", "TPA", "UNKNOWN"),
+        required=False,
+        allow_blank=True,
+    )
+    insurer_name = serializers.CharField(required=False, allow_blank=True, max_length=150, trim_whitespace=True)
+    hospital_name = serializers.CharField(required=False, allow_blank=True, max_length=150, trim_whitespace=True)
+    hospital_reg_no = serializers.CharField(required=False, allow_blank=True, max_length=100, trim_whitespace=True)
     replace = serializers.BooleanField(required=False, default=False)
 
 

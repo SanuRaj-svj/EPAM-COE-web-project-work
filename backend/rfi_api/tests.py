@@ -713,3 +713,108 @@ class CoordinatorToReviewerEndToEndTests(TestCase):
             self.assertEqual(detail_resp.data["policy"]["categories"], ["COVERAGE"])
             self.assertEqual(detail_resp.data["reviewer_decision"]["decision"], "RECOMMEND_APPROVAL")
             self.assertEqual(detail_resp.data["reviewer_decision"]["remarks"], "Verified diagnosis and hospital admission dates.")
+
+    def test_insurer_and_hospital_mapping_separation(self):
+        from uploader.services import upload_documents_to_case
+
+        star_coord = ReviewerPrincipal(
+            reviewer_id=str(uuid.uuid4()),
+            official_email="coord@starhealth.org",
+            full_name="Star Coordinator",
+            contact_number="7777777777",
+            organization_name="Star Health",
+            department="Medical claims",
+            employee_id="STAR-01",
+            role="UPLOADER",
+            account_status="ACTIVE",
+        )
+        unknown_coord = ReviewerPrincipal(
+            reviewer_id=str(uuid.uuid4()),
+            official_email="coord@ops.org",
+            full_name="Ops Coordinator",
+            contact_number="6666666666",
+            organization_name="ClaimReview Ops",
+            department="Intake",
+            employee_id="OPS-01",
+            role="UPLOADER",
+            account_status="ACTIVE",
+        )
+
+        # 1. Insurer organization ("Star Health") populates insurer_name only, never hospital fields
+        star_res = upload_documents_to_case(
+            self.sb,
+            star_coord,
+            case_number="SH-MAP-001",
+            uploaded_files=[self._pdf_upload()],
+            enqueue_jobs=False,
+        )
+        star_case_id = str(star_res["case"]["case_id"])
+        self.assertIsNone(star_res["case"].get("hospital_reg_no"))
+
+        # 2. Unverified org type never puts org name into hospital_reg_no or hospital_name
+        unk_res = upload_documents_to_case(
+            self.sb,
+            unknown_coord,
+            case_number="UNK-MAP-002",
+            uploaded_files=[self._pdf_upload("Report2.pdf")],
+            hospital_name="Apollo Hospital",
+            hospital_reg_no="REG-TN-901",
+            insurer_name="HDFC ERGO",
+            enqueue_jobs=False,
+        )
+        unk_case_id = str(unk_res["case"]["case_id"])
+
+        # 3. Legacy misattributed row with hospital_reg_no='Star Health' is also protected on read
+        legacy_star_id = str(uuid.uuid4())
+        self.sb.tables["claims_cases"].append({
+            "case_id": legacy_star_id,
+            "case_number": "LEGACY-STAR-003",
+            "hospital_reg_no": "Star Health",
+            "pipeline_stage": "COMPLETED",
+            "total_documents": 1,
+            "created_at": "2026-12-16T08:00:00Z",
+            "master_fhir_bundle_json": {
+                "diagnoses": [{"name": "Right Inguinal Hernia", "source_text": "Hernia", "source_documents": ["Doc.pdf"]}],
+                "procedures": [],
+            },
+            "case_audit_summary": {},
+        })
+        self.sb.tables["claim_documents"].append({
+            "doc_id": str(uuid.uuid4()),
+            "case_id": legacy_star_id,
+            "file_name": "Doc.pdf",
+            "processing_status": "COMPLETED",
+            "document_status": "COMPLETED",
+            "redacted_ocr_json": {"masked_text": "Diagnosis: Right Inguinal Hernia"},
+        })
+
+        rev_client = APIClient()
+        rev_client.force_authenticate(user=self.reviewer)
+        with patch("rfi_api.views.get_primary_client", return_value=self.sb):
+            list_resp = rev_client.get("/api/reviewer/cases/")
+            star_detail = rev_client.get(f"/api/reviewer/cases/{star_case_id}/")
+            unk_detail = rev_client.get(f"/api/reviewer/cases/{unk_case_id}/")
+            legacy_detail = rev_client.get(f"/api/reviewer/cases/{legacy_star_id}/")
+
+        by_num = {c["case_number"]: c for c in list_resp.data["cases"]}
+        # Star Health upload: Star Health is insurer, hospital fields remain None
+        self.assertEqual(by_num["SH-MAP-001"]["insurer_name"], "Star Health")
+        self.assertIsNone(by_num["SH-MAP-001"]["hospital_name"])
+        self.assertIsNone(by_num["SH-MAP-001"]["hospital_reg_no"])
+        self.assertEqual(star_detail.data["case"]["insurer_name"], "Star Health")
+        self.assertIsNone(star_detail.data["case"]["hospital_name"])
+        self.assertIsNone(star_detail.data["case"]["hospital_reg_no"])
+
+        # Explicit hospital & insurer remain distinct
+        self.assertEqual(by_num["UNK-MAP-002"]["insurer_name"], "HDFC ERGO")
+        self.assertEqual(by_num["UNK-MAP-002"]["hospital_name"], "Apollo Hospital")
+        self.assertEqual(by_num["UNK-MAP-002"]["hospital_reg_no"], "REG-TN-901")
+        self.assertEqual(unk_detail.data["case"]["hospital_name"], "Apollo Hospital")
+        self.assertEqual(unk_detail.data["case"]["hospital_reg_no"], "REG-TN-901")
+
+        # Legacy misattributed case does not expose Star Health as hospital
+        self.assertEqual(by_num["LEGACY-STAR-003"]["insurer_name"], "Star Health")
+        self.assertIsNone(by_num["LEGACY-STAR-003"]["hospital_name"])
+        self.assertIsNone(by_num["LEGACY-STAR-003"]["hospital_reg_no"])
+        self.assertIsNone(legacy_detail.data["case"]["hospital_name"])
+        self.assertIsNone(legacy_detail.data["case"]["hospital_reg_no"])

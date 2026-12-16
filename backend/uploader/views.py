@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from auth_api.authentication import StrictCookieJWTAuthentication
 from auth_api.permissions import IsMedicalCoordinatorOrAdmin
+from integration.reviewer_service import _resolve_insurer_and_hospital
 from integration.service import get_primary_client
 
 from . import repository as repo
@@ -264,11 +265,14 @@ class DashboardSummaryView(BaseUploaderAPIView):
             if u_status == CASE_COMPLETED:
                 completed_tasks += 1
 
+            org_identity = _resolve_insurer_and_hospital(c)
             enriched_cases.append({
                 "case_id": cid,
                 "case_number": c.get("case_number"),
                 "patient_pseudo_id": c.get("patient_pseudo_id"),
-                "hospital_reg_no": c.get("hospital_reg_no"),
+                "insurer_name": org_identity["insurer_name"],
+                "hospital_name": org_identity["hospital_name"],
+                "hospital_reg_no": org_identity["hospital_reg_no"],
                 "pipeline_stage": c.get("pipeline_stage"),
                 "uploader_status": u_status,
                 "total_documents": len(docs),
@@ -321,11 +325,14 @@ class CaseListView(BaseUploaderAPIView):
             if status_filter and u_status != status_filter:
                 continue
 
+            org_identity = _resolve_insurer_and_hospital(c)
             items.append({
                 "case_id": cid,
                 "case_number": c.get("case_number"),
                 "patient_pseudo_id": c.get("patient_pseudo_id"),
-                "hospital_reg_no": c.get("hospital_reg_no"),
+                "insurer_name": org_identity["insurer_name"],
+                "hospital_name": org_identity["hospital_name"],
+                "hospital_reg_no": org_identity["hospital_reg_no"],
                 "pipeline_stage": c.get("pipeline_stage"),
                 "uploader_status": u_status,
                 "total_documents": len(docs),
@@ -402,6 +409,7 @@ class CaseDetailView(BaseUploaderAPIView):
         jobs = [j.to_dict() for j in ProcessingJob.objects.filter(case_id=cid).order_by("-created_at")[:50]]
         audit_logs = repo.list_audit_logs(sb, cid)
 
+        org_identity = _resolve_insurer_and_hospital(case_row)
         return Response({
             "success": True,
             "case": {
@@ -409,7 +417,9 @@ class CaseDetailView(BaseUploaderAPIView):
                 "case_number": case_row.get("case_number"),
                 "patient_pseudo_id": case_row.get("patient_pseudo_id"),
                 "patient_gender": case_row.get("patient_gender"),
-                "hospital_reg_no": case_row.get("hospital_reg_no"),
+                "insurer_name": org_identity["insurer_name"],
+                "hospital_name": org_identity["hospital_name"],
+                "hospital_reg_no": org_identity["hospital_reg_no"],
                 "pipeline_stage": case_row.get("pipeline_stage"),
                 "uploader_status": u_status,
                 "package_code": case_row.get("package_code"),
@@ -467,6 +477,10 @@ class CaseUploadView(BaseUploaderAPIView):
                 patient_photo=patient_photo,
                 patient_pseudo_id=vals.get("patient_pseudo_id", ""),
                 patient_gender=vals.get("patient_gender", ""),
+                organization_type=vals.get("organization_type", ""),
+                insurer_name=vals.get("insurer_name", ""),
+                hospital_name=vals.get("hospital_name", ""),
+                hospital_reg_no=vals.get("hospital_reg_no", ""),
                 replace_existing=vals.get("replace", False),
                 enqueue_jobs=True,
             )

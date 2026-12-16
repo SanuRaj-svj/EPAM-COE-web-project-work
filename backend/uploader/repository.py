@@ -178,14 +178,22 @@ def user_can_access_case(case_row: dict[str, Any], user, sb=None, _org_cache: di
         return True
 
     user_org = str(getattr(user, "organization_name", "") or "").strip().lower()
-    case_org = str(case_row.get("hospital_reg_no") or "").strip().lower()
-    if user_org and case_org and user_org == case_org:
-        if not owner:
-            return True
-        if sb is not None:
+    if user_org:
+        audit = case_row.get("case_audit_summary")
+        ctx = audit.get("case_context") if isinstance(audit, dict) and isinstance(audit.get("case_context"), dict) else {}
+        case_org_candidates = {
+            str(ctx.get("coordinator_organization") or "").strip().lower(),
+            str(ctx.get("hospital_name") or "").strip().lower(),
+            str(ctx.get("insurer_name") or "").strip().lower(),
+            str(case_row.get("hospital_reg_no") or "").strip().lower(),
+        }
+        case_org_candidates.discard("")
+        if owner and sb is not None:
             owner_org = _owner_organization(sb, owner, _org_cache if _org_cache is not None else {}).strip().lower()
             if owner_org and owner_org == user_org:
                 return True
+        if not owner and user_org in case_org_candidates:
+            return True
     return False
 
 

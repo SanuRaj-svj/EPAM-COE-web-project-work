@@ -5,6 +5,7 @@ import mimetypes
 from pathlib import Path
 from typing import Any
 
+from integration.org_utils import classify_organization
 from OCR_reader.ocr_pipeline import rebuild_document_ocr_summary
 from OCR_reader.supabase_runner import (
     PREVIEW_BUCKET,
@@ -364,6 +365,49 @@ def _is_patient_photo_doc(doc_row: dict[str, Any]) -> bool:
     return False
 
 
+def _build_case_context_updates(
+    existing_case: dict[str, Any] | None,
+    *,
+    coordinator_org: str | None,
+    organization_type: str = "",
+    insurer_name: str = "",
+    hospital_name: str = "",
+) -> dict[str, Any]:
+    """Populate insurer or hospital identity separately using verified org type or explicit inputs.
+    Never writes coordinator organization into hospital_reg_no.
+    """
+    audit = (
+        dict(existing_case.get("case_audit_summary"))
+        if existing_case and isinstance(existing_case.get("case_audit_summary"), dict)
+        else {}
+    )
+    ctx = dict(audit.get("case_context")) if isinstance(audit.get("case_context"), dict) else {}
+
+    explicit_insurer = str(insurer_name or "").strip()
+    explicit_hospital = str(hospital_name or "").strip()
+    org_kind = classify_organization(coordinator_org, explicit_type=organization_type)
+
+    if coordinator_org and not ctx.get("coordinator_organization"):
+        ctx["coordinator_organization"] = coordinator_org
+    if org_kind != "UNKNOWN":
+        ctx["organization_type"] = org_kind
+    elif coordinator_org and not ctx.get("organization_type"):
+        ctx["organization_type"] = "UNKNOWN"
+
+    if explicit_insurer:
+        ctx["insurer_name"] = explicit_insurer
+    elif coordinator_org and org_kind == "INSURER" and not ctx.get("insurer_name"):
+        ctx["insurer_name"] = coordinator_org
+
+    if explicit_hospital:
+        ctx["hospital_name"] = explicit_hospital
+    elif coordinator_org and org_kind == "HOSPITAL" and not ctx.get("hospital_name"):
+        ctx["hospital_name"] = coordinator_org
+
+    audit["case_context"] = ctx
+    return audit
+
+
 def upload_documents_to_case(
     sb,
     user,
@@ -373,6 +417,10 @@ def upload_documents_to_case(
     patient_photo: Any = None,
     patient_pseudo_id: str = "",
     patient_gender: str = "",
+    organization_type: str = "",
+    insurer_name: str = "",
+    hospital_name: str = "",
+    hospital_reg_no: str = "",
     replace_existing: bool = False,
     enqueue_jobs: bool = True,
 ) -> dict[str, Any]:
@@ -417,12 +465,25 @@ def upload_documents_to_case(
         raise UploaderError(401, "AUTH_REQUIRED", "Authenticated Medical Coordinator required.")
 
     existing_case = repo.get_case(sb, case_number=case_number)
+    explicit_reg_no = str(hospital_reg_no or "").strip() or None
+    org_type_hint = organization_type or str(getattr(user, "organization_type", "") or "")
     if existing_case:
         if not repo.user_can_access_case(existing_case, user, sb=sb):
             raise UploaderError(403, "FORBIDDEN_CASE", "You do not have permission to upload to this case.")
         case_row = existing_case
         case_id = str(case_row["case_id"])
         meta_update = _invalidate_stale_reviewer_cache(case_row)
+        merged_audit = _build_case_context_updates(
+            {**case_row, **({"case_audit_summary": meta_update["case_audit_summary"]} if "case_audit_summary" in meta_update else {})},
+            coordinator_org=coordinator_org,
+            organization_type=org_type_hint,
+            insurer_name=insurer_name,
+            hospital_name=hospital_name,
+        )
+        if merged_audit != (case_row.get("case_audit_summary") or {}):
+            meta_update["case_audit_summary"] = merged_audit
+        if explicit_reg_no and not case_row.get("hospital_reg_no"):
+            meta_update["hospital_reg_no"] = explicit_reg_no
         if patient_pseudo_id.strip() and not case_row.get("patient_pseudo_id"):
             meta_update["patient_pseudo_id"] = patient_pseudo_id.strip()
         if patient_gender.strip() and not case_row.get("patient_gender"):
@@ -434,8 +495,16 @@ def upload_documents_to_case(
             "case_number": case_number,
             "pipeline_stage": PIPELINE_PENDING_OCR,
             "uploaded_by_reviewer_id": coordinator_id,
-            "hospital_reg_no": coordinator_org,
+            "case_audit_summary": _build_case_context_updates(
+                None,
+                coordinator_org=coordinator_org,
+                organization_type=org_type_hint,
+                insurer_name=insurer_name,
+                hospital_name=hospital_name,
+            ),
         }
+        if explicit_reg_no:
+            insert_payload["hospital_reg_no"] = explicit_reg_no
         if patient_pseudo_id.strip():
             insert_payload["patient_pseudo_id"] = patient_pseudo_id.strip()
         if patient_gender.strip():

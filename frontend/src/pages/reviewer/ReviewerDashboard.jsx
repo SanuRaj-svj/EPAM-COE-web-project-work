@@ -151,7 +151,8 @@ export default function ReviewerDashboard() {
               <thead>
                 <tr>
                   <th scope="col">Case Number</th>
-                  <th scope="col">Hospital / Patient Ref</th>
+                  <th scope="col">Insurer</th>
+                  <th scope="col">Hospital</th>
                   <th scope="col">Package</th>
                   <th scope="col">Confidence</th>
                   <th scope="col">Status</th>
@@ -159,31 +160,37 @@ export default function ReviewerDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {cases.map((c) => (
-                  <tr key={c.case_id}>
-                    <th scope="row">{c.case_number || c.case_id}</th>
-                    <td>{c.hospital_reg_no || c.patient_pseudo_id || 'Not available'}</td>
-                    <td>{c.package_code || 'Not available'}</td>
-                    <td className="font-semibold tabular-nums">
-                      {(IS_DEV_SAMPLE_MODE || c.case_status === 'READY_FOR_REVIEW') &&
-                      c.admissibility_score !== null &&
-                      c.admissibility_score !== undefined
-                        ? `${c.admissibility_score} / 100`
-                        : '—'}
-                    </td>
-                    <td>
-                      <StatusBadge status={c.case_status || c.pipeline_stage} />
-                    </td>
-                    <td>
-                      <Link
-                        to={`/reviewer/cases/${encodeURIComponent(c.case_id)}`}
-                        className="primary-button button-link text-xs py-1.5 px-3"
-                      >
-                        Inspect Case
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                {cases.map((c) => {
+                  const hospitalLabel =
+                    c.hospital_name ||
+                    (c.hospital_reg_no ? `Reg: ${c.hospital_reg_no}` : 'Not available')
+                  return (
+                    <tr key={c.case_id}>
+                      <th scope="row">{c.case_number || c.case_id}</th>
+                      <td>{c.insurer_name || 'Not available'}</td>
+                      <td>{hospitalLabel}</td>
+                      <td>{c.package_code || 'Not available'}</td>
+                      <td className="font-semibold tabular-nums">
+                        {(IS_DEV_SAMPLE_MODE || c.case_status === 'READY_FOR_REVIEW') &&
+                        c.admissibility_score !== null &&
+                        c.admissibility_score !== undefined
+                          ? `${c.admissibility_score} / 100`
+                          : '—'}
+                      </td>
+                      <td>
+                        <StatusBadge status={c.case_status || c.pipeline_stage} />
+                      </td>
+                      <td>
+                        <Link
+                          to={`/reviewer/cases/${encodeURIComponent(c.case_id)}`}
+                          className="primary-button button-link text-xs py-1.5 px-3"
+                        >
+                          Inspect Case
+                        </Link>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>

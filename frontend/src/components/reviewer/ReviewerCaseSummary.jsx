@@ -46,7 +46,7 @@ export default function ReviewerCaseSummary({ caseInfo }) {
         </div>
         <div className="detail-item">
           <dt>Hospital Name</dt>
-          <dd>{caseInfo.hospital_reg_no || 'Not provided'}</dd>
+          <dd>{caseInfo.hospital_name || 'Not available'}</dd>
         </div>
         <div className="detail-item">
           <dt>Submission Date</dt>
