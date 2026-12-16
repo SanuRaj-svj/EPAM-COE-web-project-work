@@ -341,7 +341,72 @@ def _existing_response(record):
     }
 
 
-def generate_or_get_rfi(*, case_id: str | None = None, case_number: str | None = None, _already_claimed: bool = False):
+def _snapshot_previous_rfi(primary, existing_rfi: dict[str, Any]) -> None:
+    """Record minimal audit marker when an existing RFI is reopened for re-evaluation
+    without duplicating full RFI payload snapshots."""
+    try:
+        from uploader.repository import log_audit
+
+        case_id = str(existing_rfi.get("case_id") or "")
+        if case_id:
+            log_audit(primary, case_id=case_id, action="RFI_REOPENED_FOR_REEVALUATION")
+    except Exception:
+        pass
+
+
+def _adapt_known_requirements_met(
+    team2_output: dict[str, Any],
+    *,
+    database_case_id: str,
+    database_case_number: str,
+) -> dict[str, Any]:
+    package = team2_output.get("package_match") or {}
+    completeness = team2_output.get("completeness") or {}
+    requirements = []
+    for req in completeness.get("requirements") or []:
+        if not isinstance(req, dict):
+            continue
+        item = {
+            "requirement_id": str(req.get("requirement_id") or req.get("document_name") or "REQ"),
+            "document_name": str(req.get("document_name") or ""),
+            "status": "PRESENT" if str(req.get("status") or "").upper() == "PRESENT" else "MISSING",
+        }
+        if req.get("reason") is not None:
+            item["reason"] = req["reason"]
+        if req.get("source_reference") is not None:
+            item["source_reference"] = req["source_reference"]
+        requirements.append(item)
+
+    adapted: dict[str, Any] = {
+        "case_id": str(database_case_id),
+        "case_number": database_case_number,
+        "medication_number": str(team2_output.get("medication_number") or "").strip() or "Not provided in source data",
+        "diagnosis": str(team2_output.get("diagnosis") or "").strip() or "Not available in extracted clinical facts",
+        "procedure": str(team2_output.get("procedure") or "").strip() or "Not available in extracted clinical facts",
+        "hospital_name": str(team2_output.get("hospital_name") or "").strip() or "Not available in source records",
+        "package_match": {
+            "status": "MATCHED",
+            "selected_package_code": str(package.get("selected_package_code") or "").strip(),
+        },
+        "completeness": {
+            "status": "COMPLETE",
+            "requirements": requirements,
+        },
+        "_confidence_score": package.get("confidence_score"),
+    }
+    recommended = completeness.get("recommended_not_mandatory")
+    if isinstance(recommended, list) and all(isinstance(x, str) and x.strip() for x in recommended):
+        adapted["completeness"]["recommended_not_mandatory"] = recommended
+    return adapted
+
+
+def generate_or_get_rfi(
+    *,
+    case_id: str | None = None,
+    case_number: str | None = None,
+    _already_claimed: bool = False,
+    force_recheck: bool = False,
+):
     primary = get_primary_client()
     case_row = _fetch_case(primary, case_id, case_number)
     if not case_row:
@@ -351,17 +416,23 @@ def generate_or_get_rfi(*, case_id: str | None = None, case_number: str | None =
     resolved_number = str(case_row.get("case_number") or "")
 
     existing = _fetch_existing_rfi(primary, resolved_id)
+    previous_rfi_backup = deepcopy(existing) if (existing and force_recheck and str(existing.get("rfi_status", "")).lower() != "processing") else None
     if existing and not (_already_claimed and str(existing.get("rfi_status", "")).lower() == "processing"):
-        return _existing_response(existing)
+        if not force_recheck or str(existing.get("rfi_status", "")).lower() == "processing":
+            return _existing_response(existing)
 
     if str(case_row.get("pipeline_stage", "")).upper() != "COMPLETED":
         raise IntegrationError(409, "CASE_NOT_READY",
                                "The case has not reached pipeline_stage COMPLETED.")
 
-
     if _already_claimed:
         if not existing or str(existing.get("rfi_status", "")).lower() != "processing":
             raise IntegrationError(409, "PROCESSING_SLOT_MISSING", "The pipeline processing slot is no longer available.")
+    elif previous_rfi_backup is not None:
+        _snapshot_previous_rfi(primary, previous_rfi_backup)
+        primary.table("rfi_records").update(
+            {"rfi_status": "processing", "updated_at": datetime.now(timezone.utc).isoformat()}
+        ).eq("case_id", resolved_id).execute()
     else:
         claimed, record = _claim_processing_slot(primary, resolved_id)
         if not claimed:
@@ -377,14 +448,24 @@ def generate_or_get_rfi(*, case_id: str | None = None, case_number: str | None =
             resolved_number,
         )
 
-        try:
-            adapted = adapt_team2_output(
+        package_status = str((team2_output.get("package_match") or {}).get("status") or "").upper()
+        comp_status = str((team2_output.get("completeness") or {}).get("status") or "").upper()
+
+        if force_recheck and package_status == "MATCHED" and comp_status == "KNOWN_REQUIREMENTS_MET":
+            adapted = _adapt_known_requirements_met(
                 team2_output,
                 database_case_id=resolved_id,
                 database_case_number=resolved_number,
             )
-        except UnsupportedTeam2Result as exc:
-            raise IntegrationError(409, "MANUAL_REVIEW_REQUIRED", str(exc)) from exc
+        else:
+            try:
+                adapted = adapt_team2_output(
+                    team2_output,
+                    database_case_id=resolved_id,
+                    database_case_number=resolved_number,
+                )
+            except UnsupportedTeam2Result as exc:
+                raise IntegrationError(409, "MANUAL_REVIEW_REQUIRED", str(exc)) from exc
 
         rfi_result = build_case_result(adapted)
         html_text = render_rfi_html(rfi_result) if is_rfi_required(rfi_result) else None
@@ -400,18 +481,22 @@ def generate_or_get_rfi(*, case_id: str | None = None, case_number: str | None =
         )
         return {
             "success": True,
-            "status": "CREATED",
-            "message": "RFI generated and saved successfully.",
+            "status": "UPDATED" if previous_rfi_backup is not None else "CREATED",
+            "message": "RFI evaluated and saved successfully.",
             "case_id": resolved_id,
             "case_number": resolved_number,
             "rfi_record": saved,
-            "_http_status": 201,
+            "_http_status": 200 if previous_rfi_backup is not None else 201,
         }
     except Exception:
         try:
             current = _fetch_existing_rfi(primary, resolved_id)
             if current and str(current.get("rfi_status", "")).lower() == "processing":
-                _remove_processing_marker(primary, resolved_id)
+                if previous_rfi_backup is not None:
+                    restore_fields = {k: v for k, v in previous_rfi_backup.items() if k != "rfi_id"}
+                    primary.table("rfi_records").update(restore_fields).eq("case_id", resolved_id).execute()
+                else:
+                    _remove_processing_marker(primary, resolved_id)
         except Exception:
             pass
         raise

@@ -1,10 +1,20 @@
 from rest_framework import status
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db import connection
 from django.utils import timezone
 
+from auth_api.authentication import StrictCookieJWTAuthentication
+from auth_api.permissions import IsReviewerOrAdmin
+from auth_api.principal import ReviewerPrincipal
 from integration.pipeline import intake_uploaded_case, process_case_pipeline
+from integration.reviewer_service import (
+    ReviewerDecisionError,
+    get_reviewer_case_detail,
+    list_reviewer_cases,
+    record_reviewer_decision,
+)
 from integration.service import IntegrationError, api_result_for_exception, get_primary_client
 from orchestrator.human_review import apply_decisions, get_review_queue
 from .permissions import RFIAPIKeyPermission
@@ -16,8 +26,55 @@ from policy_intelligence.models import (
 )
 
 
+class ReviewerOrAPIKeyPermission(BasePermission):
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        if (
+            isinstance(user, ReviewerPrincipal)
+            and user.is_authenticated
+            and user.is_active
+            and user.role in {"REVIEWER", "ADMIN"}
+        ):
+            return True
+        return RFIAPIKeyPermission().has_permission(request, view)
+
+
+def _attribute_case_and_docs_to_reviewer(case_number: str, intake_result: dict, reviewer_id: str) -> None:
+    sb = get_primary_client()
+    case_rows = (
+        sb.table("claims_cases")
+        .update({"uploaded_by_reviewer_id": reviewer_id})
+        .eq("case_number", case_number)
+        .execute()
+        .data
+        or []
+    )
+    case_id = case_rows[0].get("case_id") if case_rows else None
+    if not case_id:
+        fetched = (
+            sb.table("claims_cases")
+            .select("case_id")
+            .eq("case_number", case_number)
+            .execute()
+            .data
+            or []
+        )
+        case_id = fetched[0].get("case_id") if fetched else None
+
+    if case_id:
+        filenames = list(intake_result.get("uploaded") or []) + list(intake_result.get("replaced") or [])
+        for file_name in filenames:
+            (
+                sb.table("claim_documents")
+                .update({"uploaded_by_reviewer_id": reviewer_id})
+                .eq("case_id", case_id)
+                .eq("file_name", file_name)
+                .execute()
+            )
+
+
 class GenerateRFIView(APIView):
-    permission_classes = [RFIAPIKeyPermission]
+    permission_classes = [ReviewerOrAPIKeyPermission]
 
     def post(self, request):
         serializer = GenerateRFIRequestSerializer(data=request.data)
@@ -43,6 +100,13 @@ class GenerateRFIView(APIView):
                     files,
                     replace=str(request.data.get("replace", "false")).lower() in {"1", "true", "yes"},
                 )
+                if isinstance(request.user, ReviewerPrincipal) and isinstance(intake_result, dict):
+                    _attribute_case_and_docs_to_reviewer(
+                        case_number,
+                        intake_result,
+                        request.user.reviewer_id,
+                    )
+                    intake_result["uploaded_by_reviewer_id"] = request.user.reviewer_id
             result = process_case_pipeline(case_id=case_id, case_number=case_number)
             code = result.pop("_http_status", status.HTTP_200_OK)
             if intake_result is not None:
@@ -135,7 +199,7 @@ class PipelineMetricsView(APIView):
 
 
 class HumanReviewView(APIView):
-    permission_classes = [RFIAPIKeyPermission]
+    permission_classes = [ReviewerOrAPIKeyPermission]
 
     def get(self, request):
         case_number = str(request.query_params.get("case_number") or "").strip()
@@ -161,7 +225,10 @@ class HumanReviewView(APIView):
 
     def post(self, request):
         case_number = str(request.data.get("case_number") or "").strip()
-        reviewer = str(request.data.get("reviewer") or "").strip()
+        if isinstance(request.user, ReviewerPrincipal):
+            reviewer = f"{request.user.full_name} ({request.user.reviewer_id})"
+        else:
+            reviewer = str(request.data.get("reviewer") or "").strip()
         decisions = request.data.get("decisions")
         if not case_number or not reviewer or not isinstance(decisions, list) or not decisions:
             return Response(
@@ -185,4 +252,93 @@ class HumanReviewView(APIView):
             return Response(
                 {"success": False, "status": "HUMAN_REVIEW_FAILED", "message": str(exc), "error_type": type(exc).__name__},
                 status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class ReviewerCasesView(APIView):
+    authentication_classes = [StrictCookieJWTAuthentication]
+    permission_classes = [IsReviewerOrAdmin]
+
+    def get(self, request):
+        try:
+            sb = get_primary_client()
+            cases = list_reviewer_cases(sb)
+            return Response({"success": True, "cases": cases})
+        except Exception as exc:
+            return Response(
+                {
+                    "success": False,
+                    "status": "REVIEWER_CASES_UNAVAILABLE",
+                    "message": str(exc),
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+
+class ReviewerCaseDetailView(APIView):
+    authentication_classes = [StrictCookieJWTAuthentication]
+    permission_classes = [IsReviewerOrAdmin]
+
+    def get(self, request, case_id):
+        try:
+            sb = get_primary_client()
+            detail = get_reviewer_case_detail(sb, str(case_id))
+            if detail is None:
+                return Response(
+                    {"success": False, "status": "CASE_NOT_FOUND", "message": "Case not found."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            return Response({"success": True, **detail})
+        except Exception as exc:
+            return Response(
+                {
+                    "success": False,
+                    "status": "REVIEWER_DETAIL_UNAVAILABLE",
+                    "message": str(exc),
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+
+class ReviewerCaseDecisionView(APIView):
+    authentication_classes = [StrictCookieJWTAuthentication]
+    permission_classes = [IsReviewerOrAdmin]
+
+    def post(self, request, case_id):
+        try:
+            sb = get_primary_client()
+            payload = request.data if isinstance(request.data, dict) else {}
+            record = record_reviewer_decision(
+                sb,
+                case_id=str(case_id),
+                decision=payload.get("decision", ""),
+                reason=payload.get("reason", ""),
+                remarks=payload.get("remarks", ""),
+                reviewer=request.user,
+            )
+            return Response(
+                {
+                    "success": True,
+                    "status": "RECOMMENDATION_RECORDED",
+                    "reviewer_decision": record,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+        except ReviewerDecisionError as exc:
+            return Response(
+                {
+                    "success": False,
+                    "status": exc.code,
+                    "message": exc.message,
+                },
+                status=exc.status_code,
+            )
+        except Exception as exc:
+            return Response(
+                {
+                    "success": False,
+                    "status": "REVIEWER_DECISION_FAILED",
+                    "message": str(exc),
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )

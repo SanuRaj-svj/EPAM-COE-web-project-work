@@ -194,11 +194,15 @@ def save_case(sb, case_uuid, case_number, outs, dry):
     bundle = {"case_number": case_number, "pii_shield_version": pii_shield.VERSION,
               "generated_at_utc": _now(), "documents": outs,
               "combined_masked_text": "\n\n".join(
-                  f"--- DOCUMENT: {o['doc_id']} ---\n{o['masked_text']}" for o in outs if o["masked_text"])}
+                  f"--- DOCUMENT: {o.get('doc_id') or o.get('document_id') or o.get('source_file', 'doc')} ---\n{o['masked_text']}"
+                  for o in outs if o.get("masked_text"))}
     summary = {"documents": len(outs),
-               "total_redactions": sum(o["total_redactions"] for o in outs),
-               "documents_needing_review": [o["doc_id"] for o in outs
-                                            if any(p["needs_human_review"] for p in o["pages"])]}
+               "total_redactions": sum(int(o.get("total_redactions") or 0) for o in outs),
+               "documents_needing_review": [
+                   o.get("doc_id") or o.get("document_id") or o.get("source_file")
+                   for o in outs
+                   if any(p.get("needs_human_review") for p in (o.get("pages") or []))
+               ]}
     if not dry:
         sb.table("claims_cases").update({
             "sanitized_master_bundle_json": bundle, "pii_audit_summary": summary,

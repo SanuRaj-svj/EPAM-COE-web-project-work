@@ -324,7 +324,216 @@ def _save_snippet(gray_img, poly_pts, path, pad=6):
     return str(path)
 
 
-def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None, claim_document_id=None):
+def is_photo_document_kind(document_kind):
+    return str(document_kind or "").strip().upper() in {"PATIENT_PHOTO", "PHOTO"}
+
+
+def process_single_page_to_json(
+    page_path,
+    page_no,
+    *,
+    doc_id,
+    resolved_claim_doc_id,
+    clean_dir,
+    snippet_dir,
+    ocr_engine=None,
+    version_tag=None,
+    document_kind=None,
+):
+    is_visual_photo = is_photo_document_kind(document_kind)
+    engine = ocr_engine or get_ocr_engine()
+    Path(clean_dir).mkdir(parents=True, exist_ok=True)
+    Path(snippet_dir).mkdir(parents=True, exist_ok=True)
+
+    quality = check_image_quality(page_path)
+    suffix = f"_v{version_tag}" if version_tag is not None else ""
+    clean_path = str(Path(clean_dir) / f"{doc_id}_p{page_no}{suffix}_clean.png")
+    if is_visual_photo:
+        img_color = cv2.imread(str(page_path), cv2.IMREAD_COLOR)
+        if img_color is None:
+            raise ValueError(f"Could not read image: {page_path}")
+        Path(clean_path).parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(clean_path, img_color)
+        clean_gray = cv2.cvtColor(img_color, cv2.COLOR_BGR2GRAY)
+    else:
+        remove_red_stamp_and_preprocess(page_path, clean_path)
+        clean_gray = cv2.imread(clean_path, cv2.IMREAD_GRAYSCALE)
+        if clean_gray is None:
+            raise ValueError(f"Could not read preprocessed image: {clean_path}")
+    image_height_px, image_width_px = (int(v) for v in clean_gray.shape[:2])
+
+    blocks = []
+    for res in engine.predict(clean_path):
+        texts = list(_get(res, "rec_texts", []))
+        scores = list(_get(res, "rec_scores", []))
+        polys = _get(res, "dt_polys", None)
+        if polys is None or len(polys) != len(texts):
+            polys = _get(res, "rec_polys", [])
+
+        for text, score, poly in zip(texts, scores, polys):
+            if not str(text).strip():
+                continue
+            block_id = len(blocks) + 1
+            routed = calibrate_and_route(str(text), score)
+
+            snippet_path = None
+            if routed["routing_decision"] in ("HUMAN_REVIEW", "SUGGEST_CONFIRM"):
+                snippet_path = _save_snippet(
+                    clean_gray,
+                    poly,
+                    Path(snippet_dir) / f"{doc_id}_p{page_no}{suffix}_b{block_id}.png",
+                )
+
+            bounding_box = _poly_to_list(poly)
+            geom = _normalize_geometry(bounding_box, image_width_px, image_height_px)
+            evidence_id = f"{resolved_claim_doc_id}:p{page_no}:b{block_id}"
+
+            blocks.append({
+                "block_id": block_id,
+                "evidence_id": evidence_id,
+                "raw_text": str(text),
+                "downstream_value": routed["downstream_value"],
+                "verified_status": routed["verified_status"],
+                "is_critical_field": routed["is_critical"],
+                "raw_confidence": round(float(score), 4),
+                "calibrated_confidence": routed["calibrated_score"],
+                "routing_decision": routed["routing_decision"],
+                "blocked_downstream": routed["blocked_downstream"],
+                "bounding_box": bounding_box,
+                "x": geom["x"],
+                "y": geom["y"],
+                "width": geom["width"],
+                "height": geom["height"],
+                "polygon": geom["polygon"],
+                "cropped_snippet_path": snippet_path,
+            })
+
+    total = len(blocks)
+    n_human = sum(b["routing_decision"] == "HUMAN_REVIEW" for b in blocks)
+    ratio = (n_human / total) if total else 1.0
+    rfi_reasons = []
+    if not quality["quality_pass"]:
+        rfi_reasons.append("IMAGE_QUALITY_FAIL")
+    if not is_visual_photo:
+        if total == 0:
+            rfi_reasons.append("NO_TEXT_DETECTED")
+        elif ratio > 0.40:
+            rfi_reasons.append(f"HUMAN_REVIEW_RATIO_{ratio:.2f}_EXCEEDS_0.40")
+    page_action = "TRIGGER_PAGE_RFI_RESCAN" if rfi_reasons else "PARTIAL_OR_FULL_EXTRACTION"
+
+    if page_action == "TRIGGER_PAGE_RFI_RESCAN":
+        for b in blocks:
+            if b["routing_decision"] == "AUTO":
+                b["downstream_value"] = None
+                b["blocked_downstream"] = True
+                b["verified_status"] = "HELD_PAGE_RESCAN"
+
+    return {
+        "page_number": page_no,
+        "image_width_px": image_width_px,
+        "image_height_px": image_height_px,
+        "quality_metrics": quality,
+        "page_action": page_action,
+        "rfi_reasons": rfi_reasons,
+        "preprocessed_image_path": clean_path,
+        "text_blocks": blocks,
+    }
+
+
+def rebuild_document_ocr_summary(doc_dict):
+    pages_out = sorted(doc_dict.get("pages", []), key=lambda p: int(p.get("page_number", 0)))
+    doc_dict["pages"] = pages_out
+
+    summary = {"AUTO": 0, "SUGGEST_CONFIRM": 0, "HUMAN_REVIEW": 0}
+    held_by_rfi = 0
+    safe_lines, raw_lines = [], []
+
+    for page in pages_out:
+        is_rfi_page = page.get("page_action") == "TRIGGER_PAGE_RFI_RESCAN"
+        for b in page.get("text_blocks", []):
+            routing = b.get("routing_decision")
+            if routing in summary:
+                summary[routing] += 1
+            if is_rfi_page and b.get("verified_status") == "HELD_PAGE_RESCAN":
+                held_by_rfi += 1
+            raw_lines.append(b.get("raw_text", ""))
+            if not b.get("blocked_downstream") and b.get("downstream_value"):
+                safe_lines.append(str(b["downstream_value"]))
+
+    rfi_pages = sum(p.get("page_action") == "TRIGGER_PAGE_RFI_RESCAN" for p in pages_out)
+    if rfi_pages and rfi_pages == len(pages_out):
+        status = "RFI_RESCAN_REQUIRED"
+    elif rfi_pages:
+        status = "PARTIAL_RFI_RESCAN"
+    elif any(
+        b.get("routing_decision") in {"HUMAN_REVIEW", "SUGGEST_CONFIRM"}
+        and not b.get("human_review")
+        and sum(ch.isalnum() for ch in str(b.get("raw_text") or "")) >= 2
+        for page in pages_out
+        for b in page.get("text_blocks", [])
+    ):
+        status = "PENDING_HUMAN_REVIEW"
+    else:
+        status = "AUTO_COMPLETE"
+
+    doc_dict["total_pages"] = len(pages_out)
+    doc_dict["document_status"] = status
+    doc_dict["safe_downstream_text"] = "\n".join(safe_lines)
+    doc_dict["full_raw_audit_text"] = "\n".join(raw_lines)
+    doc_dict["audit_summary"] = {**summary, "auto_blocks_held_by_page_rfi": held_by_rfi}
+    return doc_dict
+
+
+def replace_pdf_page_bytes(original_pdf_bytes: bytes, page_number: int, replacement_bytes: bytes, replacement_ext: str) -> bytes:
+    """Create a non-destructive updated PDF replacing only `page_number` (1-indexed)."""
+    import pymupdf as fitz
+
+    src_pdf = fitz.open(stream=original_pdf_bytes, filetype="pdf")
+    try:
+        total_pages = len(src_pdf)
+        if page_number < 1 or page_number > total_pages:
+            raise ValueError(f"Page number {page_number} out of range for {total_pages}-page PDF.")
+
+        target_rect = src_pdf[page_number - 1].rect
+        ext = replacement_ext.lower().lstrip(".")
+        if ext == "pdf":
+            rep_pdf = fitz.open(stream=replacement_bytes, filetype="pdf")
+            try:
+                if len(rep_pdf) != 1:
+                    raise ValueError(f"Replacement PDF must contain exactly 1 page (got {len(rep_pdf)}).")
+                out_pdf = fitz.open()
+                if page_number > 1:
+                    out_pdf.insert_pdf(src_pdf, from_page=0, to_page=page_number - 2)
+                out_pdf.insert_pdf(rep_pdf, from_page=0, to_page=0)
+                if page_number < total_pages:
+                    out_pdf.insert_pdf(src_pdf, from_page=page_number, to_page=total_pages - 1)
+                data = out_pdf.tobytes()
+                out_pdf.close()
+                return data
+            finally:
+                rep_pdf.close()
+        else:
+            out_pdf = fitz.open()
+            if page_number > 1:
+                out_pdf.insert_pdf(src_pdf, from_page=0, to_page=page_number - 2)
+            new_page = out_pdf.new_page(width=target_rect.width, height=target_rect.height)
+            new_page.insert_image(new_page.rect, stream=replacement_bytes, keep_proportion=True)
+            if page_number < total_pages:
+                out_pdf.insert_pdf(src_pdf, from_page=page_number, to_page=total_pages - 1)
+            data = out_pdf.tobytes()
+            out_pdf.close()
+            return data
+    finally:
+        src_pdf.close()
+
+
+def process_document_to_json(
+    file_path,
+    output_dir="ocr_output",
+    ocr_engine=None,
+    claim_document_id=None,
+    document_kind=None,
+):
     engine = ocr_engine or get_ocr_engine()
     out_dir = Path(output_dir)
     snippet_dir = out_dir / "snippets"
@@ -336,132 +545,28 @@ def process_document_to_json(file_path, output_dir="ocr_output", ocr_engine=None
     resolved_claim_doc_id = str(claim_document_id) if claim_document_id else doc_id
     page_paths = load_document_pages(file_path, out_dir / "pages")
 
-    pages_out, safe_lines, raw_lines = [], [], []
-    summary = {"AUTO": 0, "SUGGEST_CONFIRM": 0, "HUMAN_REVIEW": 0}
-    held_by_rfi = 0
+    pages_out = [
+        process_single_page_to_json(
+            page_path,
+            page_no,
+            doc_id=doc_id,
+            resolved_claim_doc_id=resolved_claim_doc_id,
+            clean_dir=clean_dir,
+            snippet_dir=snippet_dir,
+            ocr_engine=engine,
+            document_kind=document_kind,
+        )
+        for page_no, page_path in enumerate(page_paths, start=1)
+    ]
 
-    for page_no, page_path in enumerate(page_paths, start=1):
-        quality = check_image_quality(page_path)                                             
-        clean_path = str(clean_dir / f"{doc_id}_p{page_no}_clean.png")
-        remove_red_stamp_and_preprocess(page_path, clean_path)
-        clean_gray = cv2.imread(clean_path, cv2.IMREAD_GRAYSCALE)
-        if clean_gray is None:
-            raise ValueError(f"Could not read preprocessed image: {clean_path}")
-        image_height_px, image_width_px = (int(v) for v in clean_gray.shape[:2])
-
-        blocks = []
-        for res in engine.predict(clean_path):
-            texts = list(_get(res, "rec_texts", []))
-            scores = list(_get(res, "rec_scores", []))
-            polys = _get(res, "dt_polys", None)
-            if polys is None or len(polys) != len(texts):                             
-                polys = _get(res, "rec_polys", [])
-
-            for text, score, poly in zip(texts, scores, polys):
-                if not str(text).strip():
-                    continue                                                                          
-                block_id = len(blocks) + 1
-                routed = calibrate_and_route(str(text), score)
-
-                snippet_path = None
-                if routed["routing_decision"] in ("HUMAN_REVIEW", "SUGGEST_CONFIRM"):
-                    snippet_path = _save_snippet(
-                        clean_gray, poly, snippet_dir / f"{doc_id}_p{page_no}_b{block_id}.png"
-                    )
-
-                bounding_box = _poly_to_list(poly)
-                geom = _normalize_geometry(bounding_box, image_width_px, image_height_px)
-                evidence_id = f"{resolved_claim_doc_id}:p{page_no}:b{block_id}"
-
-                blocks.append({
-                    "block_id": block_id,
-                    "evidence_id": evidence_id,
-                    "raw_text": str(text),
-                    "downstream_value": routed["downstream_value"],
-                    "verified_status": routed["verified_status"],
-                    "is_critical_field": routed["is_critical"],
-                    "raw_confidence": round(float(score), 4),
-                    "calibrated_confidence": routed["calibrated_score"],
-                    "routing_decision": routed["routing_decision"],
-                    "blocked_downstream": routed["blocked_downstream"],
-                    "bounding_box": bounding_box,
-                    "x": geom["x"],
-                    "y": geom["y"],
-                    "width": geom["width"],
-                    "height": geom["height"],
-                    "polygon": geom["polygon"],
-                    "cropped_snippet_path": snippet_path,
-                })
-
-                                           
-        total = len(blocks)
-        n_human = sum(b["routing_decision"] == "HUMAN_REVIEW" for b in blocks)
-        ratio = (n_human / total) if total else 1.0
-        rfi_reasons = []
-        if not quality["quality_pass"]:
-            rfi_reasons.append("IMAGE_QUALITY_FAIL")
-        if total == 0:
-            rfi_reasons.append("NO_TEXT_DETECTED")
-        elif ratio > 0.40:
-            rfi_reasons.append(f"HUMAN_REVIEW_RATIO_{ratio:.2f}_EXCEEDS_0.40")
-        page_action = "TRIGGER_PAGE_RFI_RESCAN" if rfi_reasons else "PARTIAL_OR_FULL_EXTRACTION"
-
-                                                                                   
-        if page_action == "TRIGGER_PAGE_RFI_RESCAN":
-            for b in blocks:
-                if b["routing_decision"] == "AUTO":
-                    b["downstream_value"] = None
-                    b["blocked_downstream"] = True
-                    b["verified_status"] = "HELD_PAGE_RESCAN"
-                    held_by_rfi += 1
-
-        for b in blocks:
-            summary[b["routing_decision"]] += 1
-            raw_lines.append(b["raw_text"])
-            if b["routing_decision"] == "AUTO" and not b["blocked_downstream"]:
-                safe_lines.append(b["raw_text"])
-
-        pages_out.append({
-            "page_number": page_no,
-            "image_width_px": image_width_px,
-            "image_height_px": image_height_px,
-            "quality_metrics": quality,
-            "page_action": page_action,
-            "rfi_reasons": rfi_reasons,
-            "preprocessed_image_path": clean_path,
-            "text_blocks": blocks,
-        })
-
-                               
-    rfi_pages = sum(p["page_action"] == "TRIGGER_PAGE_RFI_RESCAN" for p in pages_out)
-    if rfi_pages and rfi_pages == len(pages_out):
-        status = "RFI_RESCAN_REQUIRED"
-    elif rfi_pages:
-        status = "PARTIAL_RFI_RESCAN"
-    elif any(
-        b.get("routing_decision") in {"HUMAN_REVIEW", "SUGGEST_CONFIRM"}
-        and not b.get("human_review")
-        and sum(ch.isalnum() for ch in str(b.get("raw_text") or "")) >= 2
-        for page in pages_out
-        for b in page["text_blocks"]
-    ):
-        status = "PENDING_HUMAN_REVIEW"
-    else:
-        status = "AUTO_COMPLETE"
-
-    result = {
+    result = rebuild_document_ocr_summary({
         "schema_version": SCHEMA_VERSION,
         "coordinate_system": dict(COORDINATE_SYSTEM),
         "claim_document_id": resolved_claim_doc_id,
         "document_id": doc_id,
         "source_file": str(file_path),
-        "total_pages": len(pages_out),
-        "document_status": status,
-        "safe_downstream_text": "\n".join(safe_lines),
-        "full_raw_audit_text": "\n".join(raw_lines),
-        "audit_summary": {**summary, "auto_blocks_held_by_page_rfi": held_by_rfi},
         "pages": pages_out,
-    }
+    })
 
     json_path = out_dir / f"{doc_id}_ocr.json"
     with open(json_path, "w", encoding="utf-8") as f:

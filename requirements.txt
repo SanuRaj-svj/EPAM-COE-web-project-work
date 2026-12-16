@@ -1,11 +1,22 @@
 --extra-index-url https://www.paddlepaddle.org.cn/packages/stable/cpu/
+
 Django>=5.2,<6.0
 djangorestframework>=3.16,<4.0
+
+# Database
 psycopg[binary]>=3.2,<4.0
+supabase>=2.0,<3.0
+
+# Authentication and API
+django-cors-headers>=4.6,<5.0
+PyJWT>=2.8,<3.0
+
+# Utilities
 python-dotenv>=1.0,<2.0
 tzdata>=2023.3
-supabase>=2.0,<3.0
 httpx==0.28.1
+
+# AI and document processing
 google-genai>=3.7,<4.0
 pydantic>=2.10,<3.0
 PyMuPDF>=1.24
@@ -17,7 +28,11 @@ opencv-contrib-python==4.10.0.84
 pdf2image>=1.17
 paddlepaddle==3.2.0
 paddleocr==3.2.0
+
+# Testing
 pytest>=8.0,<10.0
 pytest-django>=4.9,<5.0
+
+# Deployment and monitoring
 gunicorn>=23.0,<24.0
 sentry-sdk>=2.0,<3.0

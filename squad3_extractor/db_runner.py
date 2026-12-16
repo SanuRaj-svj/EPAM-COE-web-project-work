@@ -143,6 +143,19 @@ def run(sb, extract_fn, case_numbers=None, dry=False, force=False):
                 print(f"  skip {row['file_name']} (status {row['processing_status']}, "
                       f"no redacted text)")
                 continue
+            is_visual_photo = str(red.get("doc_category") or "").upper() in {"PATIENT_PHOTO", "PHOTO"}
+            if is_visual_photo:
+                facts = {
+                    "diagnoses": [],
+                    "procedures": [],
+                    "admission_date": None,
+                    "discharge_date": None,
+                    "visual_document": True,
+                }
+                save_document(sb, row, facts, dry)
+                items.append((row, facts))
+                print(f"  OK   {row['file_name']}: visual photograph document (clinical text extraction skipped)")
+                continue
             text = masked_text_of(red)
             if not text:
                 all_ok = False

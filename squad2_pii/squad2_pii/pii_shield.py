@@ -787,12 +787,12 @@ def _residual_one(masked_image_path: str, kept_texts: list, ocr_fn, known_names=
 
 
 def _mask_page_image(doc, pno, pg, page: PageInput, text_blocks, image_out_dir, verify_ocr=None,
-                     known_names=()):
+                     known_names=(), is_visual_photo: bool = False):
     """Returns ``(status, file_name_or_None, coordinate_check)``. ``coordinate_check`` is VERIFIED when the
     Reader's reported page size matched the image or every painted box agreed with its 0..1 twin, and
     BOUNDS_ONLY when boxes could only be checked against the image bounds. With ``verify_ocr`` the finished
     image is re-read and withheld (file deleted) if sensitive text is still legible."""
-    if not page.blocks:
+    if not page.blocks and not is_visual_photo:
         return "NOT_RELEASED_NO_GEOMETRY", None, None
     if not HAS_PIL:
         return "NOT_RELEASED_NO_PILLOW", None, None
@@ -810,11 +810,15 @@ def _mask_page_image(doc, pno, pg, page: PageInput, text_blocks, image_out_dir, 
         print(f"  [warn] {src_img}: image is {size}, Reader reported {tuple(reported)}; image not released",
               file=sys.stderr)
         return "NOT_RELEASED_SIZE_MISMATCH", None, None
-    rects, problem, verified = _boxes_to_paint(text_blocks, size)
-    if problem:
-        print(f"  [warn] {doc.get('document_id')} page {pno}: {problem}; image not released", file=sys.stderr)
-        return f"NOT_RELEASED_{problem}", None, None
-    check = "VERIFIED" if (reported or verified) else "BOUNDS_ONLY"
+    if not page.blocks and is_visual_photo:
+        rects, problem, verified = [], None, True
+        check = "VISUAL_DOCUMENT"
+    else:
+        rects, problem, verified = _boxes_to_paint(text_blocks, size)
+        if problem:
+            print(f"  [warn] {doc.get('document_id')} page {pno}: {problem}; image not released", file=sys.stderr)
+            return f"NOT_RELEASED_{problem}", None, None
+        check = "VERIFIED" if (reported or verified) else "BOUNDS_ONLY"
 
     doc_id = _first(doc, ["document_id", "doc_id", "id"], "unknown")
     name = f"{doc_id}_p{pno}_masked.png"
@@ -920,6 +924,7 @@ def shield_document(doc: dict, include_held: bool = False, image_out_dir: str = 
     if pages_in is None:
         pages_in = [{"text": _first(doc, ["text", "ocr_text", "content"], "")}]
     doc_conf = _first(doc, ["confidence", "avg_confidence", "ocr_confidence"])
+    is_visual_photo = str(_first(doc, ["detected_doc_category", "doc_category"], "")).upper() in {"PATIENT_PHOTO", "PHOTO"}
 
     ner_active = ner_layer.status()["available"]
     pages = []
@@ -964,7 +969,10 @@ def shield_document(doc: dict, include_held: bool = False, image_out_dir: str = 
         image_status, image_name, coord_check = "NOT_REQUESTED", None, None
         if image_out_dir is not None:
             image_status, image_name, coord_check = (
-                _mask_page_image(doc, pno, pg, page, text_blocks, image_out_dir, verify_ocr, names)
+                _mask_page_image(
+                    doc, pno, pg, page, text_blocks, image_out_dir, verify_ocr, names,
+                    is_visual_photo=is_visual_photo,
+                )
                 if releasable else ("HELD", None, None))
 
         # The Reader did not report the page size: take it from the page image itself.
@@ -978,7 +986,7 @@ def shield_document(doc: dict, include_held: bool = False, image_out_dir: str = 
         if missing_geometry and coord_check:
             coord_check = "INCOMPLETE"
 
-        sparse = len(re.sub(r"\s", "", page.text)) < MIN_PAGE_CHARS      # little text read: the OCR may have missed regions
+        sparse = False if is_visual_photo else len(re.sub(r"\s", "", page.text)) < MIN_PAGE_CHARS      # little text read: the OCR may have missed regions
         reasons = _review_reasons(strict, ner_active, image_status, _ambiguous_ids(page.blocks),
                                   multi_patient, _label_without_value(page.text), sparse,
                                   missing_geometry)
@@ -997,6 +1005,9 @@ def shield_document(doc: dict, include_held: bool = False, image_out_dir: str = 
 
     needs_review = any(p["needs_human_review"] for p in pages_out)
     has_text = any(p["masked_text"].strip() for p in pages_out if p["status"] == "OK")
+    visual_ok = is_visual_photo and bool(pages_out) and all(
+        p["status"] == "OK" and p["image_status"] in {"MASKED", "NOT_REQUESTED"} for p in pages_out
+    )
     src = _first(doc, ["source_file", "file", "filename", "source", "image"])
     return {"schema_version": SCHEMA_VERSION,
             "coordinate_system": _coordinate_system(doc),
@@ -1010,7 +1021,7 @@ def shield_document(doc: dict, include_held: bool = False, image_out_dir: str = 
             "reader_status": doc.get("document_status"),
             "needs_human_review": needs_review,
             "human_review_approved": bool(human_reviewed and needs_review),
-            "ready_for_extraction": has_text and (not needs_review or human_reviewed),
+            "ready_for_extraction": (has_text or visual_ok) and (not needs_review or human_reviewed),
             "masked_text": "\n".join(ok_texts),
             "total_redactions": total,
             "pages": pages_out}

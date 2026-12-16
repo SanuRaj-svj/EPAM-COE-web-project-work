@@ -70,13 +70,18 @@ def run(sb, cat, case_numbers=None, dry=False, force=False):
             print(f"{cn}: no Squad 3 bundle, skipped")
             continue
         try:
-            docs = (sb.table("claim_documents").select("file_name, redacted_ocr_json")
+            docs = (sb.table("claim_documents").select("file_name, redacted_ocr_json, audit_summary")
                     .eq("case_id", row["case_id"]).execute().data or [])
             texts = []
             for d in docs:
                 red = d.get("redacted_ocr_json") or {}
+                audit_doc = d.get("audit_summary") or {}
+                doc_category = (
+                    red.get("doc_category")
+                    or (audit_doc.get("document_kind") if isinstance(audit_doc, dict) else None)
+                )
                 text = red.get("masked_text") or "\n".join(p.get("masked_text") or "" for p in red.get("pages") or [])
-                texts.append((d["file_name"], text))
+                texts.append((d["file_name"], text, doc_category))
             result = evaluate(cat, build_case(cn, texts, row["master_fhir_bundle_json"]))
             result["rfi_draft"] = rfi_draft(result)
             update = updates_for(row, result)

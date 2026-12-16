@@ -7,8 +7,10 @@ from pathlib import Path
 CONFIG = json.loads((Path(__file__).parents[1] / "config" / "requirements.json").read_text(encoding="utf-8"))
 
 
-def classify(file_name, text):
-    """Type of one document. File name first, then the heading of the text."""
+def classify(file_name, text, doc_category=None):
+    """Type of one document. Explicit visual/RFI photo metadata first, then file name, then heading."""
+    if str(doc_category or "").strip().upper() in {"PATIENT_PHOTO", "PHOTO"}:
+        return "PHOTO"
     for source in (file_name.lower(), text[:300].lower()):
         s = re.sub(r"[_\-]+", " ", source)
         for kind, pattern in (
