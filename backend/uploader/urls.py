@@ -1,0 +1,42 @@
+from django.urls import path
+
+from .views import (
+    CaseDetailView,
+    CaseEvaluateView,
+    CaseListView,
+    CaseUploadView,
+    DashboardSummaryView,
+    DerivedNotificationListView,
+    DocumentReplacementView,
+    DocumentStatusView,
+    OCRBlockCorrectionView,
+    OCRBlockListView,
+    PageReplacementView,
+    ProcessJobsNowView,
+    ProcessingJobListView,
+    ProtectedPreviewView,
+    RFIListView,
+    RFIMissingDocUploadView,
+    RescanRequestListView,
+)
+
+urlpatterns = [
+    path("dashboard/", DashboardSummaryView.as_view(), name="uploader-dashboard"),
+    path("cases/", CaseListView.as_view(), name="uploader-cases"),
+    path("cases/upload/", CaseUploadView.as_view(), name="uploader-cases-upload"),
+    path("cases/<uuid:case_id>/", CaseDetailView.as_view(), name="uploader-case-detail"),
+    path("cases/<uuid:case_id>/documents/", CaseUploadView.as_view(), name="uploader-case-documents-upload"),
+    path("cases/<uuid:case_id>/evaluate/", CaseEvaluateView.as_view(), name="uploader-case-evaluate"),
+    path("documents/<uuid:document_id>/status/", DocumentStatusView.as_view(), name="uploader-document-status"),
+    path("documents/<uuid:document_id>/pages/<str:page_id>/replacement/", PageReplacementView.as_view(), name="uploader-page-replacement"),
+    path("documents/<uuid:document_id>/replacement/", DocumentReplacementView.as_view(), name="uploader-document-replacement"),
+    path("ocr-blocks/", OCRBlockListView.as_view(), name="uploader-ocr-blocks"),
+    path("ocr-blocks/<str:block_id>/correction/", OCRBlockCorrectionView.as_view(), name="uploader-ocr-block-correction"),
+    path("rescan-requests/", RescanRequestListView.as_view(), name="uploader-rescan-requests"),
+    path("rfis/", RFIListView.as_view(), name="uploader-rfis"),
+    path("rfis/<uuid:rfi_id>/items/<uuid:item_id>/upload/", RFIMissingDocUploadView.as_view(), name="uploader-rfi-item-upload"),
+    path("jobs/", ProcessingJobListView.as_view(), name="uploader-jobs"),
+    path("jobs/process/", ProcessJobsNowView.as_view(), name="uploader-jobs-process"),
+    path("notifications/", DerivedNotificationListView.as_view(), name="uploader-notifications"),
+    path("previews/", ProtectedPreviewView.as_view(), name="uploader-protected-preview"),
+]

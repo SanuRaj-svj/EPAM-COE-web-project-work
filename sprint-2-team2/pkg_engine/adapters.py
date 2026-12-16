@@ -49,8 +49,14 @@ def _unique(names):
 
 
 def build_case(case_number, documents, bundle):
-    """documents: [(file_name, masked_text)]; bundle: Squad 3 master_fhir_bundle_json."""
-    docs = [{"file_name": n, "text": t or "", "type": classify(n, t or "")} for n, t in documents]
+    """documents: [(file_name, masked_text)] or [(file_name, masked_text, doc_category)]; bundle: Squad 3 JSON."""
+    docs = []
+    for item in documents:
+        if len(item) >= 3:
+            n, t, cat = item[0], item[1], item[2]
+        else:
+            n, t, cat = item[0], item[1], None
+        docs.append({"file_name": n, "text": t or "", "type": classify(n, t or "", doc_category=cat)})
     treatment = None
     for d in docs:
         m = re.search(r"(?:surgery date|date of surgery)\s*:?\s*([0-9/\-]+)", d["text"], re.I)

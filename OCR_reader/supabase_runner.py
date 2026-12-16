@@ -8,7 +8,17 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .ocr_pipeline import COORDINATE_SYSTEM, SCHEMA_VERSION, get_ocr_engine, process_document_to_json
+from .ocr_pipeline import (
+    COORDINATE_SYSTEM,
+    SCHEMA_VERSION,
+    get_ocr_engine,
+    is_photo_document_kind,
+    load_document_pages,
+    process_document_to_json,
+    process_single_page_to_json,
+    rebuild_document_ocr_summary,
+    replace_pdf_page_bytes,
+)
 
 supabase = None
 
@@ -295,8 +305,20 @@ def _save_document_row(row, doc, size_bytes, preview_paths):
     return status
 
 
-def _process_one_document(row, case_number, size_index, force=False):
-    raw_path = row.get("raw_storage_path")
+def _resolve_document_kind(row):
+    audit_summary = row.get("audit_summary")
+    if isinstance(audit_summary, dict):
+        kind = str(audit_summary.get("document_kind") or "").upper()
+        if is_photo_document_kind(kind):
+            return "PATIENT_PHOTO"
+    raw_ocr = row.get("raw_ocr_json")
+    if isinstance(raw_ocr, dict) and is_photo_document_kind(raw_ocr.get("detected_doc_category")):
+        return "PATIENT_PHOTO"
+    return None
+
+
+def _process_one_document(row, case_number, size_index, force=False, document_kind=None):
+    raw_path = row.get("active_processed_storage_path") or row.get("raw_storage_path")
     if not raw_path or raw_path == "PENDING_UPLOAD":
         raise ValueError("file has not been uploaded to raw-medical-docs yet")
 
@@ -311,7 +333,11 @@ def _process_one_document(row, case_number, size_index, force=False):
             remote_size = len(data)
         if remote_size == row["source_size_bytes"]:
             cached = row["raw_ocr_json"]
-            cat = guess_document_category(cached.get("full_raw_audit_text", ""))
+            cat = (
+                "PATIENT_PHOTO"
+                if is_photo_document_kind(document_kind)
+                else guess_document_category(cached.get("full_raw_audit_text", ""))
+            )
             if cached.get("detected_doc_category") != cat:        
                 cached = _annotate(cached, detected_doc_category=cat)
                 supabase.table("claim_documents").update(
@@ -336,6 +362,7 @@ def _process_one_document(row, case_number, size_index, force=False):
             output_dir=str(work_dir / "ocr_output"),
             ocr_engine=engine,
             claim_document_id=row["doc_id"],
+            document_kind=document_kind,
         )
         gpu_time = time.perf_counter() - t0
 
@@ -361,10 +388,15 @@ def _process_one_document(row, case_number, size_index, force=False):
                     b["cropped_snippet_path"] = None
 
         result["source_file"] = raw_path
+        resolved_cat = (
+            "PATIENT_PHOTO"
+            if is_photo_document_kind(document_kind)
+            else guess_document_category(result.get("full_raw_audit_text", ""))
+        )
         doc = _annotate(
             result,
             source_size_bytes=size_bytes,
-            detected_doc_category=guess_document_category(result.get("full_raw_audit_text", "")),
+            detected_doc_category=resolved_cat,
         )
         doc = _json_safe(doc)
 
@@ -438,6 +470,191 @@ def _next_pipeline_stage(bundle):
 
 
                  
+def _upload_raw_bytes(bucket, key, data, content_type="application/octet-stream", retries=3):
+    for attempt in range(1, retries + 1):
+        try:
+            supabase.storage.from_(bucket).upload(
+                path=key,
+                file=data,
+                file_options={"content-type": content_type, "upsert": "true"},
+            )
+            return
+        except Exception:
+            if attempt == retries:
+                raise
+            time.sleep(1.5 * attempt)
+
+
+def process_single_document_by_id(supabase_client, case_id, case_number, doc_id, force=False):
+    """Run OCR for exactly one document without altering sibling documents."""
+    global supabase
+    supabase = supabase_client
+    rows = (
+        supabase.table("claim_documents")
+        .select(
+            "doc_id, case_id, file_name, raw_storage_path, active_processed_storage_path, "
+            "processing_status, raw_ocr_json, source_size_bytes, audit_summary"
+        )
+        .eq("doc_id", str(doc_id))
+        .execute()
+        .data
+        or []
+    )
+    if not rows:
+        raise ValueError(f"claim_documents row {doc_id} not found")
+    row = rows[0]
+    if str(row.get("case_id")) != str(case_id):
+        raise ValueError("document does not belong to the requested case")
+    size_index = {}
+    document_kind = _resolve_document_kind(row)
+    return _process_one_document(row, case_number, size_index, force=force, document_kind=document_kind)
+
+
+def reprocess_single_page_by_id(
+    supabase_client,
+    case_id,
+    case_number,
+    doc_id,
+    page_number,
+    replacement_bytes,
+    replacement_filename,
+    version_number=2,
+):
+    """Reprocess ONLY `page_number` for `doc_id`, preserving all other pages' OCR output."""
+    global supabase
+    supabase = supabase_client
+
+    rows = (
+        supabase.table("claim_documents")
+        .select(
+            "doc_id, case_id, file_name, raw_storage_path, active_processed_storage_path, "
+            "processing_status, raw_ocr_json, source_size_bytes, preview_storage_paths, audit_summary"
+        )
+        .eq("doc_id", str(doc_id))
+        .execute()
+        .data
+        or []
+    )
+    if not rows:
+        raise ValueError(f"claim_documents row {doc_id} not found")
+    row = rows[0]
+    if str(row.get("case_id")) != str(case_id):
+        raise ValueError("document does not belong to the requested case")
+
+    existing_doc = row.get("raw_ocr_json")
+    if not isinstance(existing_doc, dict) or not isinstance(existing_doc.get("pages"), list):
+        raise ValueError("Existing OCR document structure is missing; full document OCR is required.")
+
+    page_number = int(page_number)
+    target_indices = [
+        idx for idx, p in enumerate(existing_doc["pages"])
+        if int(p.get("page_number", 0)) == page_number
+    ]
+    if not target_indices:
+        raise ValueError(f"Page {page_number} does not exist in document {row['file_name']}.")
+
+    safe_case = _safe_name(case_number)
+    doc_slug = _doc_id_from_name(_safe_filename(row["file_name"]))
+    ext = Path(replacement_filename).suffix.lower() or ".png"
+    if ext not in SUPPORTED_EXTS:
+        raise ValueError(f"Unsupported replacement page file type: {ext}")
+
+    # Non-destructive PDF page replacement: preserve original raw_storage_path and maintain
+    # only a single active processed PDF path (no historical intermediate PDFs or temp page uploads).
+    active_processed_path = row.get("active_processed_storage_path")
+    if Path(row["file_name"]).suffix.lower() == ".pdf":
+        base_pdf_key = active_processed_path or row.get("raw_storage_path")
+        if base_pdf_key:
+            base_pdf_bytes = _download_raw(base_pdf_key)
+            updated_pdf_bytes = replace_pdf_page_bytes(
+                base_pdf_bytes,
+                page_number,
+                replacement_bytes,
+                ext,
+            )
+            processed_pdf_key = f"{safe_case}/processed/{doc_id}_active.pdf"
+            _upload_raw_bytes(RAW_BUCKET, processed_pdf_key, updated_pdf_bytes, content_type="application/pdf")
+            active_processed_path = processed_pdf_key
+
+    work_dir = TMP_ROOT / f"{row['doc_id']}_p{page_number}_v{version_number}"
+    try:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        local_rep = work_dir / _safe_filename(replacement_filename)
+        local_rep.write_bytes(replacement_bytes)
+
+        if ext == ".pdf":
+            extracted_pages = load_document_pages(str(local_rep), work_dir / "pages")
+            if len(extracted_pages) != 1:
+                raise ValueError(f"Replacement PDF must contain exactly 1 page (found {len(extracted_pages)}).")
+            page_image_path = extracted_pages[0]
+        else:
+            page_image_path = str(local_rep)
+
+        document_kind = _resolve_document_kind(row)
+        engine = get_ocr_engine()
+        t0 = time.perf_counter()
+        new_page = process_single_page_to_json(
+            page_image_path,
+            page_number,
+            doc_id=doc_slug,
+            resolved_claim_doc_id=str(row["doc_id"]),
+            clean_dir=work_dir / "preprocessed",
+            snippet_dir=work_dir / "snippets",
+            ocr_engine=engine,
+            version_tag=version_number,
+            document_kind=document_kind,
+        )
+        gpu_time = time.perf_counter() - t0
+
+        pre = new_page.get("preprocessed_image_path")
+        if pre and Path(pre).exists():
+            key = f"{safe_case}/preprocessed/{Path(pre).name}"
+            _upload_png(PREVIEW_BUCKET, key, Path(pre).read_bytes())
+            new_page["preprocessed_image_path"] = key
+
+        n_snippets = 0
+        for b in new_page.get("text_blocks", []):
+            snip = b.get("cropped_snippet_path")
+            if not snip:
+                continue
+            if Path(snip).exists():
+                key = f"{safe_case}/snippets/{Path(snip).name}"
+                _upload_png(PREVIEW_BUCKET, key, Path(snip).read_bytes())
+                b["cropped_snippet_path"] = key
+                n_snippets += 1
+            else:
+                b["cropped_snippet_path"] = None
+
+        merged_doc = json.loads(json.dumps(existing_doc, ensure_ascii=False))
+        merged_doc["pages"][target_indices[0]] = new_page
+        merged_doc = rebuild_document_ocr_summary(merged_doc)
+        merged_doc["detected_doc_category"] = (
+            "PATIENT_PHOTO"
+            if is_photo_document_kind(document_kind)
+            else guess_document_category(merged_doc.get("full_raw_audit_text", ""))
+        )
+        merged_doc = _json_safe(merged_doc)
+
+        preview_paths = [
+            p.get("preprocessed_image_path")
+            for p in merged_doc.get("pages", [])
+            if p.get("preprocessed_image_path")
+        ]
+        size_bytes = row.get("source_size_bytes") or len(replacement_bytes)
+        _save_document_row(row, merged_doc, size_bytes, preview_paths)
+
+        return {
+            "status": "SUCCESS",
+            "doc": merged_doc,
+            "page": _json_safe(new_page),
+            "active_processed_storage_path": active_processed_path,
+            "gpu_time": gpu_time,
+            "snippets_uploaded": n_snippets,
+        }
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def run_supabase_batch_pipeline(supabase_client, case_numbers=None, force_reprocess=False):
     global supabase
     supabase = supabase_client

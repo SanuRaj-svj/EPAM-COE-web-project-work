@@ -45,5 +45,20 @@ services:
       sh -c "while true; do python backend/manage.py process_policy_jobs --limit 10 --retry-failed; sleep 30; done"
     restart: unless-stopped
 
+  uploader_worker:
+    build: .
+    env_file:
+      - .env
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.production
+      DATABASE_URL: postgresql://policy:${POSTGRES_PASSWORD:-change-me}@db:5432/policy_intelligence
+      UPLOADER_SPAWN_LOCAL_WORKER: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "python backend/manage.py process_uploader_jobs --watch --interval 5 --limit 20 --retry-failed"
+    restart: unless-stopped
+
 volumes:
   postgres_data:
