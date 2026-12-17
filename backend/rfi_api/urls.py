@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import (
+    CaseEvidenceView,
     GenerateRFIView,
     HealthView,
     HumanReviewView,
@@ -16,9 +17,6 @@ urlpatterns = [
     path("metrics/", PipelineMetricsView.as_view(), name="pipeline-metrics"),
     path("reviewer/cases/", ReviewerCasesView.as_view(), name="reviewer-cases"),
     path("reviewer/cases/<uuid:case_id>/", ReviewerCaseDetailView.as_view(), name="reviewer-case-detail"),
-    path(
-        "reviewer/cases/<uuid:case_id>/decision/",
-        ReviewerCaseDecisionView.as_view(),
-        name="reviewer-case-decision",
-    ),
+    path("reviewer/cases/<uuid:case_id>/decision/", ReviewerCaseDecisionView.as_view(), name="reviewer-case-decision"),
+    path("cases/<str:case_number>/evidence/", CaseEvidenceView.as_view(), name="case-evidence"),
 ]

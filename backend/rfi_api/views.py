@@ -342,3 +342,39 @@ class ReviewerCaseDecisionView(APIView):
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+
+
+class CaseEvidenceView(APIView):
+    authentication_classes = [StrictCookieJWTAuthentication]
+    permission_classes = [IsReviewerOrAdmin]
+
+    def get(self, request, case_number):
+        try:
+            sb = get_primary_client()
+            result = (
+                sb.table("policy_match_results")
+                .select("case_number, match_payload")
+                .eq("case_number", str(case_number).strip())
+                .limit(1)
+                .execute()
+            )
+            rows = result.data or []
+            if not rows or not rows[0].get("match_payload"):
+                return Response(
+                    {
+                        "success": False,
+                        "status": "EVIDENCE_NOT_FOUND",
+                        "message": f"No evidence data found for case {case_number}.",
+                    },
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            return Response(rows[0]["match_payload"])
+        except Exception as exc:
+            return Response(
+                {
+                    "success": False,
+                    "status": "EVIDENCE_UNAVAILABLE",
+                    "message": str(exc),
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )

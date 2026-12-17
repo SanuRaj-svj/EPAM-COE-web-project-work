@@ -1,0 +1,129 @@
+{
+  "schema_version": "1.0",
+  "case_number": "P01-DEMO-002",
+  "hospital": "Shree Ram Hospital",
+  "coordinate_system": {
+    "type": "normalized",
+    "origin": "top_left",
+    "units": "ratio_0_to_1",
+    "reference_image": "masked_page_image",
+    "geometry": "bounding_box_and_polygon"
+  },
+  "clinical_facts": [
+    {
+      "fact_id": "FACT-201",
+      "category": "DIAGNOSIS",
+      "name": "Right Inguinal Hernia (Indirect)",
+      "event_date": "2024-09-18",
+      "source_text": "Right Inguinal Hernia (Indirect)",
+      "citations": [
+        {
+          "citation_id": "CIT-201",
+          "document_id": "9d0fa1b1-6163-4c7f-86be-f3d32cc8e162",
+          "file_name": "P02_Discharge_Summary.pdf",
+          "page_number": 1,
+          "page_url": "/api/documents/9d0fa1b1/pages/1/",
+          "quote": "Diagnosis: Right Inguinal Hernia (Indirect)",
+          "regions": [
+            {
+              "evidence_id": "9d0fa1b1-6163-4c7f-86be-f3d32cc8e162:p1:b38",
+              "block_id": 38,
+              "x": 0.14,
+              "y": 0.27,
+              "width": 0.56,
+              "height": 0.032,
+              "polygon": [
+                [0.14, 0.27],
+                [0.70, 0.27],
+                [0.70, 0.302],
+                [0.14, 0.302]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "fact_id": "FACT-202",
+      "category": "PROCEDURE",
+      "name": "Right Inguinal Hernia Repair - Open",
+      "event_date": "2024-09-21",
+      "source_text": "Right Inguinal Hernia Repair - Open (SG050A)",
+      "citations": [
+        {
+          "citation_id": "CIT-202",
+          "document_id": "e71ec195-5459-4050-a69d-8a214ba9a497",
+          "file_name": "P02_OT_Notes.png",
+          "page_number": 1,
+          "page_url": "/api/documents/e71ec195/pages/1/",
+          "quote": "Procedure: Right Inguinal Hernia Repair - Open (SG050A)",
+          "regions": [
+            {
+              "evidence_id": "e71ec195-5459-4050-a69d-8a214ba9a497:p1:b5",
+              "block_id": 5,
+              "x": 0.10,
+              "y": 0.35,
+              "width": 0.72,
+              "height": 0.036
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "fact_id": "FACT-203",
+      "category": "PROCEDURE",
+      "name": "Right Inguinal Hernia Repair - Open",
+      "event_date": null,
+      "source_text": null,
+      "citations": []
+    }
+  ],
+  "documents": [
+    {
+      "document_id": "9d0fa1b1-6163-4c7f-86be-f3d32cc8e162",
+      "file_name": "P02_Discharge_Summary.pdf",
+      "file_type": "application/pdf",
+      "document_type": "PDF",
+      "doc_category": "DISCHARGE_SUMMARY",
+      "page_count": 2,
+      "masked_available": true,
+      "viewer": {
+        "viewer_type": "paginated",
+        "open_url": "/masked-documents/9d0fa1b1-6163-4c7f-86be-f3d32cc8e162"
+      },
+      "download": {
+        "format": "image/png",
+        "file_name": "P02_Discharge_Summary_p1_masked.png",
+        "download_url": "/api/documents/9d0fa1b1/masked-download/",
+        "status": "AVAILABLE"
+      },
+      "pages": [
+        { "page_number": 1, "image_url": "/api/documents/9d0fa1b1/pages/1/", "width_px": 2481, "height_px": 3508 },
+        { "page_number": 2, "image_url": "/api/documents/9d0fa1b1/pages/2/", "width_px": 2481, "height_px": 3508 }
+      ]
+    },
+    {
+      "document_id": "e71ec195-5459-4050-a69d-8a214ba9a497",
+      "file_name": "P02_OT_Notes.png",
+      "file_type": "image/png",
+      "document_type": "IMAGE",
+      "doc_category": "CLINICAL_NOTE",
+      "page_count": 1,
+      "masked_available": true,
+      "viewer": {
+        "viewer_type": "paginated",
+        "open_url": "/masked-documents/e71ec195-5459-4050-a69d-8a214ba9a497"
+      },
+      "download": {
+        "format": "image/png",
+        "file_name": "P02_OT_Notes_masked.png",
+        "download_url": null,
+        "status": "UNAVAILABLE"
+      },
+      "pages": [
+        { "page_number": 1, "image_url": "/api/documents/e71ec195/pages/1/", "width_px": 1241, "height_px": 1754 }
+      ]
+    }
+  ]
+}

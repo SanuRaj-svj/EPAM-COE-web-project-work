@@ -11,6 +11,7 @@ import Login from './pages/Login'
 import Register from './pages/Register'
 import CaseReviewDetailPage from './pages/reviewer/CaseReviewDetailPage'
 import ReviewerDashboard from './pages/reviewer/ReviewerDashboard'
+import MaskedDocumentViewerPage from './features/evidence-citations/pages/MaskedDocumentViewerPage'
 import UploadReports from './pages/UploadReports'
 import CasesListPage from './pages/uploader/CasesListPage'
 import CaseWorkspacePage from './pages/uploader/CaseWorkspacePage'
@@ -34,6 +35,14 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route
+            path="/masked-documents/:documentId"
+            element={
+              <ProtectedRoute allowedRoles={['REVIEWER', 'ADMIN']}>
+                <MaskedDocumentViewerPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/"
             element={

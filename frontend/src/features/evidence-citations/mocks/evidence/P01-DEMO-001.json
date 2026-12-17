@@ -1,0 +1,349 @@
+{
+  "schema_version": "1.0",
+  "case_number": "P01-DEMO-001",
+  "hospital": "City Care Hospital",
+  "coordinate_system": {
+    "type": "normalized",
+    "origin": "top_left",
+    "units": "ratio_0_to_1",
+    "reference_image": "masked_page_image",
+    "geometry": "bounding_box_and_polygon"
+  },
+  "clinical_facts": [
+    {
+      "fact_id": "F-001",
+      "category": "DIAGNOSIS",
+      "name": "Disc herniation at L4-L5",
+      "event_date": "2026-12-08",
+      "source_text": "There is a disc herniation at L4-L5 level.",
+      "citations": [
+        {
+          "citation_id": "C-001",
+          "document_id": "DOC-101",
+          "file_name": "MRI_Report.pdf",
+          "page_number": 2,
+          "page_url": "/api/documents/DOC-101/pages/2/",
+          "quote": "There is a disc herniation at L4-L5 level.",
+          "regions": [
+            {
+              "evidence_id": "DOC-101:p2:b17",
+              "block_id": 17,
+              "x": 0.12,
+              "y": 0.34,
+              "width": 0.65,
+              "height": 0.035,
+              "polygon": [
+                [0.12, 0.34],
+                [0.77, 0.34],
+                [0.77, 0.375],
+                [0.12, 0.375]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "fact_id": "F-002",
+      "category": "CLINICAL_FINDING",
+      "name": "Nerve root impingement",
+      "event_date": "2026-12-08",
+      "source_text": "Nerve root impingement is noted on the left side.",
+      "citations": [
+        {
+          "citation_id": "C-002",
+          "document_id": "DOC-101",
+          "file_name": "MRI_Report.pdf",
+          "page_number": 2,
+          "page_url": "/api/documents/DOC-101/pages/2/",
+          "quote": "Associated nerve root impingement is noted on the left side.",
+          "regions": [
+            {
+              "evidence_id": "DOC-101:p2:b18",
+              "block_id": 18,
+              "x": 0.12,
+              "y": 0.39,
+              "width": 0.72,
+              "height": 0.035,
+              "polygon": [
+                [0.12, 0.39],
+                [0.84, 0.39],
+                [0.84, 0.425],
+                [0.12, 0.425]
+              ]
+            }
+          ]
+        },
+        {
+          "citation_id": "C-003",
+          "document_id": "DOC-102",
+          "file_name": "Discharge_Summary.png",
+          "page_number": 1,
+          "page_url": "/api/documents/DOC-102/pages/1/",
+          "quote": "Left-sided nerve root compression was observed.",
+          "regions": [
+            {
+              "evidence_id": "DOC-102:p1:b5",
+              "block_id": 5,
+              "x": 0.18,
+              "y": 0.42,
+              "width": 0.62,
+              "height": 0.035,
+              "polygon": [
+                [0.18, 0.42],
+                [0.80, 0.42],
+                [0.80, 0.455],
+                [0.18, 0.455]
+              ]
+            }
+          ]
+        },
+        {
+          "citation_id": "C-004",
+          "document_id": "DOC-101",
+          "file_name": "MRI_Report.pdf",
+          "page_number": 3,
+          "page_url": "/api/documents/DOC-101/pages/3/",
+          "quote": "Impingement of the left nerve root is confirmed.",
+          "regions": [
+            {
+              "evidence_id": "DOC-101:p3:b4",
+              "block_id": 4,
+              "x": 0.14,
+              "y": 0.48,
+              "width": 0.68,
+              "height": 0.035,
+              "polygon": [
+                [0.14, 0.48],
+                [0.82, 0.48],
+                [0.82, 0.515],
+                [0.14, 0.515]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "fact_id": "F-003",
+      "category": "CLINICAL_FINDING",
+      "name": "Reduced lower limb muscle strength",
+      "event_date": "2026-12-09",
+      "source_text": "Reduced muscle strength was observed in the lower limb.",
+      "citations": [
+        {
+          "citation_id": "C-005",
+          "document_id": "DOC-103",
+          "file_name": "Neurological_Assessment.png",
+          "page_number": 1,
+          "page_url": "/api/documents/DOC-103/pages/1/",
+          "quote": "Muscle power in the left lower limb is reduced.",
+          "regions": [
+            {
+              "evidence_id": "DOC-103:p1:b9",
+              "block_id": 9,
+              "x": 0.16,
+              "y": 0.28,
+              "width": 0.66,
+              "height": 0.04,
+              "polygon": [
+                [0.16, 0.28],
+                [0.82, 0.28],
+                [0.82, 0.32],
+                [0.16, 0.32]
+              ]
+            }
+          ]
+        },
+        {
+          "citation_id": "C-006",
+          "document_id": "DOC-104",
+          "file_name": "Physiotherapy_Report.png",
+          "page_number": 1,
+          "page_url": "/api/documents/DOC-104/pages/1/",
+          "quote": "Reduced power in the lower limb was recorded.",
+          "regions": [
+            {
+              "evidence_id": "DOC-104:p1:b12",
+              "block_id": 12,
+              "x": 0.11,
+              "y": 0.55,
+              "width": 0.74,
+              "height": 0.04,
+              "polygon": [
+                [0.11, 0.55],
+                [0.85, 0.55],
+                [0.85, 0.59],
+                [0.11, 0.59]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "fact_id": "F-004",
+      "category": "INVESTIGATION",
+      "name": "MRI investigation completed",
+      "event_date": "2026-12-07",
+      "source_text": "Illustrative synthetic fixture: Lumbar spine MRI referral and scan completion.",
+      "is_illustrative": true,
+      "citations": [
+        {
+          "citation_id": "C-007",
+          "document_id": "DOC-105",
+          "file_name": "MRI_Referral.png",
+          "page_number": 1,
+          "page_url": "/api/documents/DOC-105/pages/1/",
+          "quote": "Illustrative demo: Lumbar spine MRI completed on 2026-12-07.",
+          "regions": [
+            {
+              "evidence_id": "DOC-105:p1:b3",
+              "block_id": 3,
+              "x": 0.12,
+              "y": 0.32,
+              "width": 0.72,
+              "height": 0.038,
+              "polygon": [
+                [0.12, 0.32],
+                [0.84, 0.32],
+                [0.84, 0.358],
+                [0.12, 0.358]
+              ]
+            },
+            {
+              "evidence_id": "DOC-105:p1:b4",
+              "block_id": 4,
+              "x": 0.12,
+              "y": 0.38,
+              "width": 0.55,
+              "height": 0.035,
+              "polygon": [
+                [0.12, 0.38],
+                [0.67, 0.38],
+                [0.67, 0.415],
+                [0.12, 0.415]
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "documents": [
+    {
+      "document_id": "DOC-101",
+      "file_name": "MRI_Report.pdf",
+      "file_type": "application/pdf",
+      "document_type": "PDF",
+      "doc_category": "LAB_REPORT",
+      "page_count": 5,
+      "masked_available": true,
+      "viewer": {
+        "viewer_type": "paginated",
+        "open_url": "/masked-documents/DOC-101"
+      },
+      "download": {
+        "format": "image/png",
+        "file_name": "MRI_Report_p1_masked.png",
+        "download_url": "/api/documents/DOC-101/masked-download/",
+        "status": "available"
+      },
+      "pages": [
+        { "page_number": 1, "image_url": "/api/documents/DOC-101/pages/1/", "width_px": 1241, "height_px": 1754 },
+        { "page_number": 2, "image_url": "/api/documents/DOC-101/pages/2/", "width_px": 1241, "height_px": 1754 },
+        { "page_number": 3, "image_url": "/api/documents/DOC-101/pages/3/", "width_px": 1241, "height_px": 1754 },
+        { "page_number": 4, "image_url": "/api/documents/DOC-101/pages/4/", "width_px": 1241, "height_px": 1754 },
+        { "page_number": 5, "image_url": "/api/documents/DOC-101/pages/5/", "width_px": 1241, "height_px": 1754 }
+      ]
+    },
+    {
+      "document_id": "DOC-102",
+      "file_name": "Discharge_Summary.png",
+      "file_type": "image/png",
+      "document_type": "IMAGE",
+      "doc_category": "DISCHARGE_SUMMARY",
+      "page_count": 1,
+      "masked_available": true,
+      "viewer": {
+        "viewer_type": "paginated",
+        "open_url": "/masked-documents/DOC-102"
+      },
+      "download": {
+        "format": "image/png",
+        "file_name": "Discharge_Summary_masked.png",
+        "download_url": "/api/documents/DOC-102/masked-download/",
+        "status": "available"
+      },
+      "pages": [
+        { "page_number": 1, "image_url": "/api/documents/DOC-102/pages/1/", "width_px": 1241, "height_px": 1754 }
+      ]
+    },
+    {
+      "document_id": "DOC-103",
+      "file_name": "Neurological_Assessment.png",
+      "file_type": "image/png",
+      "document_type": "IMAGE",
+      "doc_category": "CLINICAL_NOTE",
+      "page_count": 1,
+      "masked_available": true,
+      "viewer": {
+        "viewer_type": "paginated",
+        "open_url": "/masked-documents/DOC-103"
+      },
+      "download": {
+        "format": "image/png",
+        "file_name": "Neurological_Assessment_masked.png",
+        "download_url": "/api/documents/DOC-103/masked-download/",
+        "status": "available"
+      },
+      "pages": [
+        { "page_number": 1, "image_url": "/api/documents/DOC-103/pages/1/", "width_px": 1241, "height_px": 1754 }
+      ]
+    },
+    {
+      "document_id": "DOC-104",
+      "file_name": "Physiotherapy_Report.png",
+      "file_type": "image/png",
+      "document_type": "IMAGE",
+      "doc_category": "CLINICAL_NOTE",
+      "page_count": 1,
+      "masked_available": true,
+      "viewer": {
+        "viewer_type": "paginated",
+        "open_url": "/masked-documents/DOC-104"
+      },
+      "download": {
+        "format": "image/png",
+        "file_name": "Physiotherapy_Report_masked.png",
+        "download_url": "/api/documents/DOC-104/masked-download/",
+        "status": "available"
+      },
+      "pages": [
+        { "page_number": 1, "image_url": "/api/documents/DOC-104/pages/1/", "width_px": 1241, "height_px": 1754 }
+      ]
+    },
+    {
+      "document_id": "DOC-105",
+      "file_name": "MRI_Referral.png",
+      "file_type": "image/png",
+      "document_type": "IMAGE",
+      "doc_category": "PRESCRIPTION",
+      "page_count": 1,
+      "masked_available": true,
+      "viewer": {
+        "viewer_type": "paginated",
+        "open_url": "/masked-documents/DOC-105"
+      },
+      "download": {
+        "format": "image/png",
+        "file_name": "MRI_Referral_masked.png",
+        "download_url": "/api/documents/DOC-105/masked-download/",
+        "status": "available"
+      },
+      "pages": [
+        { "page_number": 1, "image_url": "/api/documents/DOC-105/pages/1/", "width_px": 1241, "height_px": 1754 }
+      ]
+    }
+  ]
+}

@@ -1,8 +1,9 @@
-import { Link, Navigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useSearchParams } from 'react-router-dom'
+import EvidenceCitationsPage from '../features/evidence-citations/pages/EvidenceCitationsPage'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-// Placeholder only. Team 3 will integrate the Citation Window here later.
+// Entry route for Team 3's Citation Window when opened from the sidebar or with ?caseId=...
 export default function CitationPlaceholder() {
   const [searchParams] = useSearchParams()
   const caseIdParam = String(searchParams.get('caseId') || '').trim()
@@ -18,17 +19,7 @@ export default function CitationPlaceholder() {
 
   return (
     <section className="page">
-      <article className="card space-y-3">
-        <h2>Citation Window</h2>
-        <p className="text-sm text-slate-600">
-          Citation Window is under development by Team 3 and will be integrated later.
-        </p>
-        <div>
-          <Link to="/reviewer" className="secondary-button button-link text-sm">
-            Back to Reviewer Dashboard
-          </Link>
-        </div>
-      </article>
+      <EvidenceCitationsPage />
     </section>
   )
 }
