@@ -81,19 +81,28 @@ export async function getEvidenceByCase(caseNumber) {
       return null
     }
     const hydrated = hydrateMockPayloadWithSyntheticImages(fixture)
-    return adaptEvidencePayload(hydrated, { authoritativeCaseNumber: cleanCaseNumber })
+    return adaptEvidencePayload(hydrated, {
+      authoritativeCaseNumber: cleanCaseNumber,
+      mode: 'mock',
+    })
   }
 
   if (mode === 'api') {
     const payload = await apiRequest(`/api/cases/${encodeURIComponent(cleanCaseNumber)}/evidence/`)
     if (!payload) return null
-    return adaptEvidencePayload(payload, { authoritativeCaseNumber: cleanCaseNumber })
+    return adaptEvidencePayload(payload, {
+      authoritativeCaseNumber: cleanCaseNumber,
+      mode: 'api',
+    })
   }
 
   if (mode === 'supabase') {
     const payload = await fetchFromSupabase(cleanCaseNumber)
     if (!payload) return null
-    return adaptEvidencePayload(payload, { authoritativeCaseNumber: cleanCaseNumber })
+    return adaptEvidencePayload(payload, {
+      authoritativeCaseNumber: cleanCaseNumber,
+      mode: 'supabase',
+    })
   }
 
   throw new Error(`Unsupported evidence data mode: ${mode}`)

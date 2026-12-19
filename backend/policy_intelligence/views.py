@@ -5,11 +5,13 @@ from rest_framework.views import APIView
 from django.db import transaction
 from django.utils import timezone
 from django.db.models import Q
+from auth_api.authentication import ReviewerCookieJWTAuthentication
 from rfi_api.permissions import (
     PolicyApproverPermission,
     PolicyReviewerPermission,
     RFIAPIKeyPermission,
 )
+from .audit_service import get_policy_audit_actor
 
 from .document_ingestion import (
     DocumentIngestionError,
@@ -40,7 +42,9 @@ from .serializers import (
     EvidenceSerializer,
     PolicyClauseSerializer,
     PolicyDocumentMetadataSerializer,
+    PolicyDocumentOverviewSerializer,
     PolicyProductSerializer,
+    PolicyReviewHistorySerializer,
     PolicyVersionSerializer,
     PolicyDocumentUploadSerializer,
 )
@@ -122,6 +126,7 @@ class PolicyDocumentMetadataView(APIView):
 
 
 class ClauseReviewView(APIView):
+    authentication_classes = [ReviewerCookieJWTAuthentication]
     permission_classes = [PolicyApproverPermission]
 
     def post(self, request, document_id):
@@ -172,6 +177,18 @@ class ClauseReviewView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        try:
+            audit_actor = get_policy_audit_actor(request.user)
+        except ValueError:
+            return Response(
+                {
+                    "success": False,
+                    "status": "AUTH_REQUIRED",
+                    "message": "A supported authenticated policy approver is required.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         with transaction.atomic():
             review, created = ClauseReviewRecord.objects.select_for_update().get_or_create(
                 document=document,
@@ -192,11 +209,7 @@ class ClauseReviewView(APIView):
             ClauseReviewAudit.objects.create(
                 document=document,
                 candidate_id=values["candidate_id"],
-                reviewer=(
-                    request.user.get_username()
-                    if request.user.is_authenticated
-                    else "authenticated-policy-reviewer"
-                ),
+                reviewer=audit_actor,
                 previous_status=previous_status,
                 new_status=values["status"],
                 reason=values.get("reason", ""),
@@ -209,7 +222,7 @@ class ClauseReviewView(APIView):
                 document=document,
                 clause=persisted_clause,
                 candidate_id=values["candidate_id"],
-                reviewer=request.user.get_username(),
+                reviewer=audit_actor,
                 previous_status=previous_status,
                 new_status=values["status"],
                 reason=values.get("reason", ""),
@@ -225,6 +238,46 @@ class ClauseReviewView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+def _invalid_request_response(message):
+    return Response(
+        {
+            "success": False,
+            "status": "INVALID_REQUEST",
+            "message": message,
+        },
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
+_POLICY_CLAUSE_REVIEW_STATUSES = (
+    "PENDING",
+    "NEEDS_REVIEW",
+    "APPROVED",
+    "REJECTED",
+)
+
+
+def _parse_clause_review_statuses(raw_value):
+    raw = str(raw_value or "").strip()
+    if not raw:
+        return ["PENDING", "NEEDS_REVIEW"], None
+    statuses = []
+    for part in raw.split(","):
+        normalized = part.strip().upper()
+        if not normalized:
+            continue
+        if normalized not in _POLICY_CLAUSE_REVIEW_STATUSES:
+            return None, (
+                "review_status must contain only PENDING, NEEDS_REVIEW, "
+                "APPROVED, or REJECTED."
+            )
+        if normalized not in statuses:
+            statuses.append(normalized)
+    if not statuses:
+        return None, "review_status must include at least one supported status."
+    return statuses, None
 
 
 def _paginated_response(queryset, request, serializer_class):
@@ -537,6 +590,7 @@ class ExtractionJobDetailView(APIView):
 
 
 class PolicyDocumentExtractionView(APIView):
+    authentication_classes = [ReviewerCookieJWTAuthentication]
     permission_classes = [PolicyReviewerPermission]
 
     def post(self, request, document_id):
@@ -652,7 +706,50 @@ class PolicyDocumentExtractionView(APIView):
         )
 
 
+class PolicyReviewerDocumentListView(APIView):
+    authentication_classes = [ReviewerCookieJWTAuthentication]
+    permission_classes = [PolicyReviewerPermission]
+
+    def get(self, request):
+        queryset = PolicyDocument.objects.all().order_by("created_at", "id")
+        payload = _paginated_response(
+            queryset,
+            request,
+            PolicyDocumentOverviewSerializer,
+        )
+        if payload is None:
+            return _invalid_request_response(
+                "page and page_size must be integers."
+            )
+        return Response({"success": True, **payload})
+
+
+class PolicyReviewerDocumentDetailView(APIView):
+    authentication_classes = [ReviewerCookieJWTAuthentication]
+    permission_classes = [PolicyReviewerPermission]
+
+    def get(self, request, document_id):
+        try:
+            document = PolicyDocument.objects.get(id=document_id)
+        except (PolicyDocument.DoesNotExist, ValidationError, ValueError, TypeError):
+            return Response(
+                {
+                    "success": False,
+                    "status": "DOCUMENT_NOT_FOUND",
+                    "message": "No policy document matches the supplied ID.",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            {
+                "success": True,
+                "document": PolicyDocumentOverviewSerializer(document).data,
+            }
+        )
+
+
 class PolicyPendingReviewListView(APIView):
+    authentication_classes = [ReviewerCookieJWTAuthentication]
     permission_classes = [PolicyReviewerPermission]
 
     def get(self, request, document_id):
@@ -667,25 +764,107 @@ class PolicyPendingReviewListView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        statuses, status_error = _parse_clause_review_statuses(
+            request.query_params.get("review_status")
+        )
+        if status_error:
+            return _invalid_request_response(status_error)
+
+        search = str(request.query_params.get("search", "")).strip()
+        if len(search) > 200:
+            return _invalid_request_response(
+                "search must be at most 200 characters."
+            )
+        clause_number = str(
+            request.query_params.get("clause_number", "")
+        ).strip()
+        if len(clause_number) > 100:
+            return _invalid_request_response(
+                "clause_number must be at most 100 characters."
+            )
+        primary_category = str(
+            request.query_params.get("primary_category", "")
+        ).strip()
+        if len(primary_category) > 64:
+            return _invalid_request_response(
+                "primary_category must be at most 64 characters."
+            )
+
         queryset = PolicyClause.objects.filter(
             document=document,
-            review_status__in=["PENDING", "NEEDS_REVIEW"],
+            review_status__in=statuses,
         ).select_related("attributes").prefetch_related("evidence")
+        if search:
+            queryset = queryset.filter(
+                Q(candidate_id__icontains=search)
+                | Q(clause_number__icontains=search)
+                | Q(exact_text__icontains=search)
+                | Q(normalized_text__icontains=search)
+            )
+        if clause_number:
+            queryset = queryset.filter(clause_number__icontains=clause_number)
+        if primary_category:
+            queryset = queryset.filter(primary_category__iexact=primary_category)
+
         payload = _paginated_response(
             queryset.order_by("page_start", "clause_number", "id"),
             request,
             PolicyClauseSerializer,
         )
         if payload is None:
+            return _invalid_request_response(
+                "page and page_size must be integers."
+            )
+        return Response({"success": True, **payload})
+
+
+class PolicyClauseReviewHistoryView(APIView):
+    authentication_classes = [ReviewerCookieJWTAuthentication]
+    permission_classes = [PolicyReviewerPermission]
+
+    def get(self, request, document_id, candidate_id):
+        try:
+            document = PolicyDocument.objects.get(id=document_id)
+        except (PolicyDocument.DoesNotExist, ValidationError, ValueError, TypeError):
             return Response(
                 {
                     "success": False,
-                    "status": "INVALID_REQUEST",
-                    "message": "page and page_size must be integers.",
+                    "status": "DOCUMENT_NOT_FOUND",
+                    "message": "No policy document matches the supplied ID.",
                 },
-                status=status.HTTP_400_BAD_REQUEST,
+                status=status.HTTP_404_NOT_FOUND,
             )
-        return Response({"success": True, **payload})
+
+        if not PolicyClause.objects.filter(
+            document=document,
+            candidate_id=candidate_id,
+        ).exists():
+            return Response(
+                {
+                    "success": False,
+                    "status": "CLAUSE_NOT_FOUND",
+                    "message": (
+                        "No clause candidate matches the supplied ID for this "
+                        "policy document."
+                    ),
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        history_qs = ClauseReviewAudit.objects.filter(
+            document=document,
+            candidate_id=candidate_id,
+        ).order_by("-created_at", "-id")
+        history = PolicyReviewHistorySerializer(history_qs, many=True).data
+        return Response(
+            {
+                "success": True,
+                "document_id": str(document.id),
+                "clause_id": candidate_id,
+                "count": len(history),
+                "history": history,
+            }
+        )
 
 
 class Team2PolicyClauseView(APIView):

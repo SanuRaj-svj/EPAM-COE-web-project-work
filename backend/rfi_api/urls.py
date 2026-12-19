@@ -8,6 +8,7 @@ from .views import (
     ReviewerCaseDecisionView,
     ReviewerCaseDetailView,
     ReviewerCasesView,
+    ReviewerMaskedDocumentPreviewView,
 )
 
 urlpatterns = [
@@ -18,5 +19,10 @@ urlpatterns = [
     path("reviewer/cases/", ReviewerCasesView.as_view(), name="reviewer-cases"),
     path("reviewer/cases/<uuid:case_id>/", ReviewerCaseDetailView.as_view(), name="reviewer-case-detail"),
     path("reviewer/cases/<uuid:case_id>/decision/", ReviewerCaseDecisionView.as_view(), name="reviewer-case-decision"),
+    path(
+        "reviewer/cases/<uuid:case_id>/documents/<uuid:doc_id>/pages/<int:page_number>/masked-image/",
+        ReviewerMaskedDocumentPreviewView.as_view(),
+        name="reviewer-masked-document-preview",
+    ),
     path("cases/<str:case_number>/evidence/", CaseEvidenceView.as_view(), name="case-evidence"),
 ]
