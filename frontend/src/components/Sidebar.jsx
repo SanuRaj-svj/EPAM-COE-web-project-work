@@ -99,6 +99,15 @@ export default function Sidebar({ isOpen, isAdmin = false, role = 'REVIEWER', on
               <span>Reviewer Dashboard</span>
             </NavLink>
 
+            <NavLink
+              to="/reviewer/policies"
+              className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+              onClick={onNavigate}
+            >
+              <Shield className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>Policy Review</span>
+            </NavLink>
+
             {activeCaseBasePath ? (
               <div className="mt-2 pt-2 border-t border-white/10 space-y-1">
                 <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">

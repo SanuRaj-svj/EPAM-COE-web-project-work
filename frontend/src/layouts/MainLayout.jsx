@@ -16,6 +16,7 @@ const PAGE_TITLES = {
   '/notifications': 'Notifications',
   '/profile': 'Account Profile',
   '/reviewer': 'Reviewer Dashboard',
+  '/reviewer/policies': 'Policy Review Overview',
   '/case-summary': 'Case Summary',
   '/citations': 'Citation Window',
   '/admin': 'Admin Console',
@@ -29,9 +30,11 @@ export default function MainLayout() {
   const menuOpen = openMenuPath === location.pathname
   const title = location.pathname.startsWith('/reviewer/cases/')
     ? 'Case Review Details'
-    : location.pathname.startsWith('/cases/')
-      ? 'Case Workspace'
-      : PAGE_TITLES[location.pathname] || 'ClaimReview'
+    : location.pathname.startsWith('/reviewer/policies/')
+      ? 'Policy Clause Review'
+      : location.pathname.startsWith('/cases/')
+        ? 'Case Workspace'
+        : PAGE_TITLES[location.pathname] || 'ClaimReview'
 
   useEffect(() => {
     document.title = `${title} · ClaimReview`

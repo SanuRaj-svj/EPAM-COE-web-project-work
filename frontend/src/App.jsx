@@ -10,6 +10,8 @@ import CitationPlaceholder from './pages/CitationPlaceholder'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import CaseReviewDetailPage from './pages/reviewer/CaseReviewDetailPage'
+import PolicyClauseReviewPage from './pages/reviewer/PolicyClauseReviewPage'
+import PolicyReviewDashboard from './pages/reviewer/PolicyReviewDashboard'
 import ReviewerDashboard from './pages/reviewer/ReviewerDashboard'
 import MaskedDocumentViewerPage from './features/evidence-citations/pages/MaskedDocumentViewerPage'
 import UploadReports from './pages/UploadReports'
@@ -150,6 +152,22 @@ export default function App() {
               element={
                 <ProtectedRoute allowedRoles={['REVIEWER', 'ADMIN']}>
                   <CaseReviewDetailPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="reviewer/policies"
+              element={
+                <ProtectedRoute allowedRoles={['REVIEWER', 'ADMIN']}>
+                  <PolicyReviewDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="reviewer/policies/:documentId"
+              element={
+                <ProtectedRoute allowedRoles={['REVIEWER', 'ADMIN']}>
+                  <PolicyClauseReviewPage />
                 </ProtectedRoute>
               }
             />

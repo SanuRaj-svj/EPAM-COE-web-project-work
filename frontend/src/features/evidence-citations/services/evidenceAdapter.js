@@ -15,14 +15,88 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0
 }
 
-function toPositiveNumber(value) {
-  const num = Number(value)
-  return Number.isFinite(num) && num > 0 ? num : null
+function toFiniteNumber(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const num = Number(value)
+    return Number.isFinite(num) ? num : null
+  }
+  return null
 }
 
-function toFiniteNumber(value) {
-  const num = Number(value)
-  return Number.isFinite(num) ? num : null
+function toPositiveNumber(value) {
+  const num = toFiniteNumber(value)
+  return num !== null && num > 0 ? num : null
+}
+
+function toPositiveInteger(value) {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 1 ? value : null
+  }
+  if (typeof value === 'string' && /^[0-9]+$/.test(value.trim())) {
+    const num = Number(value.trim())
+    return Number.isSafeInteger(num) && num >= 1 ? num : null
+  }
+  return null
+}
+
+// Mirrors Django's UUIDConverter regex used by backend/rfi_api/urls.py.
+const CANONICAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const TASK1_MASKED_PAGE_PATH =
+  /^\/api\/reviewer\/cases\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/documents\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/pages\/([1-9]\d*)\/masked-image\/$/
+const MOCK_SYNTHETIC_SVG_DATA_URL = /^data:image\/svg\+xml(?:;charset=utf-8)?,/i
+
+function parseTask1MaskedPageUrl(value) {
+  if (!isNonEmptyString(value)) return null
+  // Strict root-relative validation of the original string; never use URL parsing
+  // that would discard an attacker-controlled origin/protocol.
+  if (value.startsWith('//') || !value.startsWith('/')) return null
+  const match = TASK1_MASKED_PAGE_PATH.exec(value)
+  if (!match) return null
+  const pageNumber = Number(match[3])
+  if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) return null
+  return {
+    caseId: match[1],
+    documentId: match[2],
+    pageNumber,
+  }
+}
+
+function isExpectedTask1MaskedPageUrl(value, { caseId, documentId, pageNumber } = {}) {
+  const parsed = parseTask1MaskedPageUrl(value)
+  if (!parsed) return false
+  if (typeof caseId !== 'string' || !CANONICAL_UUID.test(caseId)) return false
+  if (typeof documentId !== 'string' || !CANONICAL_UUID.test(documentId)) return false
+  if (parsed.caseId !== caseId || parsed.documentId !== documentId) return false
+  const expectedPage = toPositiveInteger(pageNumber)
+  if (expectedPage === null || parsed.pageNumber !== expectedPage) return false
+  return true
+}
+
+function isMockSyntheticPageUrl(value) {
+  return isNonEmptyString(value) && MOCK_SYNTHETIC_SVG_DATA_URL.test(value.trim())
+}
+
+function pickSafeDownloadUrl(rawDownload, mode) {
+  if (!rawDownload || typeof rawDownload !== 'object') return null
+  // No verified backend masked-download endpoint exists in the repository.
+  // Live modes fail closed; mock mode may keep its synthetic SVG demo artifact only.
+  if (mode === 'mock' && isMockSyntheticPageUrl(rawDownload.download_url)) {
+    return rawDownload.download_url.trim()
+  }
+  return null
+}
+
+function polygonArea(points) {
+  let area = 0
+  for (let i = 0; i < points.length; i += 1) {
+    const [x1, y1] = points[i]
+    const [x2, y2] = points[(i + 1) % points.length]
+    area += x1 * y2 - x2 * y1
+  }
+  return Math.abs(area) / 2
 }
 
 function inferDocumentTypeFromMeta(fileName, fileType, rawDocType) {
@@ -123,16 +197,17 @@ function normalizePolygon(rawPolygon, coordMode, pageWidth, pageHeight) {
     if (!Array.isArray(pt) || pt.length < 2) return null
     const px = toFiniteNumber(pt[0])
     const py = toFiniteNumber(pt[1])
-    if (px === null || py === null) return null
+    if (px === null || py === null || px < 0 || py < 0) return null
 
-    if (coordMode === 'pixels') {
-      if (!pageWidth || !pageHeight) return null
-      points.push([px / pageWidth, py / pageHeight])
-    } else {
-      points.push([px, py])
-    }
+    const nx = coordMode === 'pixels' ? (pageWidth ? px / pageWidth : null) : px
+    const ny = coordMode === 'pixels' ? (pageHeight ? py / pageHeight : null) : py
+    if (nx === null || ny === null) return null
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null
+    if (nx < 0 || ny < 0 || nx > 1 || ny > 1) return null
+    points.push([nx, ny])
   }
-  return points.length >= 3 ? points : null
+  if (points.length < 3 || polygonArea(points) <= 0) return null
+  return points
 }
 
 function normalizeRegion(rawRegion, index, citationId, documentId, pageNumber, coordInfo, pageMeta) {
@@ -146,19 +221,36 @@ function normalizeRegion(rawRegion, index, citationId, documentId, pageNumber, c
   const pageWidth = pageMeta?.width_px || null
   const pageHeight = pageMeta?.height_px || null
 
-  let x = toFiniteNumber(rawRegion.x)
-  let y = toFiniteNumber(rawRegion.y)
-  let width = toFiniteNumber(rawRegion.width)
-  let height = toFiniteNumber(rawRegion.height)
-
-  if (coordInfo.mode === 'pixels') {
-    if (!pageWidth || !pageHeight) {
+  const rawRectValues = [rawRegion.x, rawRegion.y, rawRegion.width, rawRegion.height]
+  const rectProvided = rawRectValues.some((value) => value !== undefined && value !== null)
+  let rect = null
+  if (rectProvided) {
+    let x = toFiniteNumber(rawRegion.x)
+    let y = toFiniteNumber(rawRegion.y)
+    let width = toFiniteNumber(rawRegion.width)
+    let height = toFiniteNumber(rawRegion.height)
+    if (x === null || y === null || width === null || height === null) {
       return null
     }
-    if (x !== null) x = x / pageWidth
-    if (y !== null) y = y / pageHeight
-    if (width !== null) width = width / pageWidth
-    if (height !== null) height = height / pageHeight
+    if (coordInfo.mode === 'pixels') {
+      if (!pageWidth || !pageHeight) {
+        return null
+      }
+      x = x / pageWidth
+      y = y / pageHeight
+      width = width / pageWidth
+      height = height / pageHeight
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
+      return null
+    }
+    if (x < 0 || y < 0 || width <= 0 || height <= 0) {
+      return null
+    }
+    if (x + width > 1 + 1e-9 || y + height > 1 + 1e-9) {
+      return null
+    }
+    rect = { x, y, width, height }
   }
 
   const allowPolygon = coordInfo.geometry.includes('polygon')
@@ -166,10 +258,7 @@ function normalizeRegion(rawRegion, index, citationId, documentId, pageNumber, c
     ? normalizePolygon(rawRegion.polygon, coordInfo.mode, pageWidth, pageHeight)
     : null
 
-  const hasValidRect =
-    x !== null && y !== null && width !== null && height !== null && width > 0 && height > 0
-
-  if (!polygon && !hasValidRect) {
+  if (!polygon && !rect) {
     return null
   }
 
@@ -181,32 +270,32 @@ function normalizeRegion(rawRegion, index, citationId, documentId, pageNumber, c
   return {
     evidence_id: evidenceId,
     block_id: blockId,
-    x: hasValidRect ? x : null,
-    y: hasValidRect ? y : null,
-    width: hasValidRect ? width : null,
-    height: hasValidRect ? height : null,
+    x: rect ? rect.x : null,
+    y: rect ? rect.y : null,
+    width: rect ? rect.width : null,
+    height: rect ? rect.height : null,
     polygon,
   }
 }
 
-function pickSafeMaskedPageUrl(rawPage) {
+function pickSafeMaskedPageUrl(rawPage, mode, identity = {}) {
   if (!rawPage || typeof rawPage !== 'object') return null
-  if (isNonEmptyString(rawPage.masked_image_url)) {
+  if (isExpectedTask1MaskedPageUrl(rawPage.masked_image_url, identity)) {
     return rawPage.masked_image_url.trim()
   }
-  // Never fall back to preview_url unless explicitly proven masked; treat preview_url as unsafe.
-  if (isNonEmptyString(rawPage.image_url)) {
-    const status = String(rawPage.image_status || rawPage.verification_status || '').toUpperCase()
-    const isExplicitlyUnmasked =
-      status === 'UNMASKED' || status === 'RAW' || rawPage.masked_available === false
-    if (!isExplicitlyUnmasked) {
+  if (mode === 'mock') {
+    if (isMockSyntheticPageUrl(rawPage.masked_image_url)) {
+      return rawPage.masked_image_url.trim()
+    }
+    if (isMockSyntheticPageUrl(rawPage.image_url)) {
       return rawPage.image_url.trim()
     }
   }
+  // Never trust legacy image_url, raw storage URLs or preview URLs in live modes.
   return null
 }
 
-function normalizeDocument(rawDoc, caseNumber, warnings) {
+function normalizeDocument(rawDoc, caseNumber, caseId, warnings, mode) {
   if (!rawDoc || typeof rawDoc !== 'object') return null
 
   const documentId = isNonEmptyString(rawDoc.document_id)
@@ -237,12 +326,15 @@ function normalizeDocument(rawDoc, caseNumber, warnings) {
   const pages = rawPages
     .map((rawPage, idx) => {
       if (!rawPage || typeof rawPage !== 'object') return null
-      const pageNumber = Number.isInteger(Number(rawPage.page_number))
-        ? Number(rawPage.page_number)
-        : idx + 1
+      const explicitPageNumber = toPositiveInteger(rawPage.page_number)
+      const pageNumber = explicitPageNumber ?? idx + 1
       return {
         page_number: pageNumber,
-        image_url: pickSafeMaskedPageUrl(rawPage),
+        image_url: pickSafeMaskedPageUrl(rawPage, mode, {
+          caseId,
+          documentId,
+          pageNumber: explicitPageNumber,
+        }),
         width_px: toPositiveNumber(rawPage.width_px),
         height_px: toPositiveNumber(rawPage.height_px),
       }
@@ -264,14 +356,14 @@ function normalizeDocument(rawDoc, caseNumber, warnings) {
 
   const rawDownload = rawDoc.download && typeof rawDoc.download === 'object' ? rawDoc.download : null
   const rawDownloadStatus = String(rawDownload?.status || '').trim().toLowerCase()
-  const hasDownloadUrl = isNonEmptyString(rawDownload?.download_url)
+  const safeDownloadUrl = pickSafeDownloadUrl(rawDownload, mode)
   const downloadAvailable =
-    maskedAvailable && hasDownloadUrl && (rawDownloadStatus === 'available' || rawDownloadStatus === '')
+    maskedAvailable && Boolean(safeDownloadUrl) && (rawDownloadStatus === 'available' || rawDownloadStatus === '')
 
   const download = {
     format: isNonEmptyString(rawDownload?.format) ? rawDownload.format.trim() : null,
     file_name: isNonEmptyString(rawDownload?.file_name) ? rawDownload.file_name.trim() : null,
-    download_url: downloadAvailable ? rawDownload.download_url.trim() : null,
+    download_url: downloadAvailable ? safeDownloadUrl : null,
     status: downloadAvailable ? 'available' : 'unavailable',
   }
 
@@ -296,7 +388,7 @@ function normalizeDocument(rawDoc, caseNumber, warnings) {
   }
 }
 
-function normalizeCitation(rawCit, factKey, citIdx, docById, caseNumber, coordInfo) {
+function normalizeCitation(rawCit, factKey, citIdx, docById, caseNumber, caseId, coordInfo, mode) {
   const citationId = isNonEmptyString(rawCit?.citation_id)
     ? rawCit.citation_id.trim()
     : `local-cit-${factKey}-${citIdx + 1}`
@@ -308,9 +400,7 @@ function normalizeCitation(rawCit, factKey, citIdx, docById, caseNumber, coordIn
       : null
 
   const matchedDoc = documentId ? docById.get(documentId) || null : null
-  const pageNumber = Number.isInteger(Number(rawCit?.page_number)) && Number(rawCit?.page_number) >= 1
-    ? Number(rawCit.page_number)
-    : null
+  const pageNumber = toPositiveInteger(rawCit?.page_number)
 
   const matchedPage =
     matchedDoc && pageNumber
@@ -323,13 +413,18 @@ function normalizeCitation(rawCit, factKey, citIdx, docById, caseNumber, coordIn
 
   const quote = isNonEmptyString(rawCit?.quote) ? rawCit.quote.trim() : null
 
+  // Citation-level page_url/masked_image_url are never trusted as navigation authority.
+  // The only accepted URL is the matched document page's backend-provided image URL,
+  // re-validated against the matched case/document/page identifiers.
   let pageUrl = null
-  if (isNonEmptyString(rawCit?.masked_image_url)) {
-    pageUrl = rawCit.masked_image_url.trim()
-  } else if (matchedPage?.image_url) {
+  if (matchedPage && isExpectedTask1MaskedPageUrl(matchedPage.image_url, {
+    caseId,
+    documentId,
+    pageNumber,
+  })) {
     pageUrl = matchedPage.image_url
-  } else if (isNonEmptyString(rawCit?.page_url) && !rawCit.page_url.includes('preview')) {
-    pageUrl = rawCit.page_url.trim()
+  } else if (matchedPage && mode === 'mock' && isMockSyntheticPageUrl(matchedPage.image_url)) {
+    pageUrl = matchedPage.image_url
   }
 
   const rawRegions = Array.isArray(rawCit?.regions) ? rawCit.regions : []
@@ -348,7 +443,7 @@ function normalizeCitation(rawCit, factKey, citIdx, docById, caseNumber, coordIn
     disabledReason = 'Cited page number is missing or invalid.'
   } else if (!matchedPage) {
     disabledReason = `Page ${pageNumber} does not exist in ${fileName}.`
-  } else if (!isNonEmptyString(matchedPage.image_url) && !isNonEmptyString(pageUrl)) {
+  } else if (!isNonEmptyString(pageUrl)) {
     disabledReason = 'Masked page image URL is unavailable.'
   }
 
@@ -379,7 +474,7 @@ function normalizeCitation(rawCit, factKey, citIdx, docById, caseNumber, coordIn
   }
 }
 
-export function adaptEvidencePayload(rawPayload, { authoritativeCaseNumber } = {}) {
+export function adaptEvidencePayload(rawPayload, { authoritativeCaseNumber, mode = 'api' } = {}) {
   if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
     throw new Error('Evidence payload is empty or invalid.')
   }
@@ -403,6 +498,11 @@ export function adaptEvidencePayload(rawPayload, { authoritativeCaseNumber } = {
       ? rawPayload.case_number.trim()
       : ''
 
+  const caseId =
+    typeof rawPayload.case_id === 'string' && CANONICAL_UUID.test(rawPayload.case_id)
+      ? rawPayload.case_id
+      : null
+
   const hospital = isNonEmptyString(rawPayload.hospital) ? rawPayload.hospital.trim() : null
 
   const coordInfo = validateCoordinateSystem(rawPayload.coordinate_system)
@@ -417,7 +517,7 @@ export function adaptEvidencePayload(rawPayload, { authoritativeCaseNumber } = {
       : []
 
   const documents = rawDocs
-    .map((doc) => normalizeDocument(doc, caseNumber, warnings))
+    .map((doc) => normalizeDocument(doc, caseNumber, caseId, warnings, mode))
     .filter(Boolean)
 
   const docById = new Map()
@@ -462,7 +562,9 @@ export function adaptEvidencePayload(rawPayload, { authoritativeCaseNumber } = {
 
       const citations = rawCitations
         .filter((c) => c && typeof c === 'object')
-        .map((cit, cIdx) => normalizeCitation(cit, factId, cIdx, docById, caseNumber, coordInfo))
+        .map((cit, cIdx) =>
+          normalizeCitation(cit, factId, cIdx, docById, caseNumber, caseId, coordInfo, mode),
+        )
 
       return {
         fact_id: factId,

@@ -1,7 +1,9 @@
+from django.db.models import Count
 from rest_framework import serializers
 
 from .models import (
     ClauseEvidence,
+    ClauseReviewAudit,
     ClauseReviewRecord,
     InsuranceProduct,
     PolicyClause,
@@ -58,6 +60,63 @@ class PolicyDocumentMetadataSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class PolicyDocumentOverviewSerializer(serializers.ModelSerializer):
+    document_id = serializers.UUIDField(source="id", read_only=True)
+    clause_counts = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PolicyDocument
+        fields = [
+            "document_id",
+            "insurer_name",
+            "product_name",
+            "policy_version",
+            "effective_from",
+            "effective_to",
+            "original_filename",
+            "status",
+            "page_count",
+            "created_at",
+            "clause_counts",
+        ]
+        read_only_fields = fields
+
+    def get_clause_counts(self, obj):
+        counts = {
+            "PENDING": 0,
+            "NEEDS_REVIEW": 0,
+            "APPROVED": 0,
+            "REJECTED": 0,
+        }
+        rows = (
+            obj.persisted_clauses.values("review_status")
+            .annotate(total=Count("id"))
+            .order_by()
+        )
+        for row in rows:
+            status_value = str(row.get("review_status") or "").strip().upper()
+            if status_value:
+                counts[status_value] = row.get("total") or 0
+        return counts
+
+
+class PolicyReviewHistorySerializer(serializers.ModelSerializer):
+    clause_id = serializers.CharField(source="candidate_id", read_only=True)
+    timestamp = serializers.DateTimeField(source="created_at", read_only=True)
+
+    class Meta:
+        model = ClauseReviewAudit
+        fields = [
+            "clause_id",
+            "previous_status",
+            "new_status",
+            "reviewer",
+            "reason",
+            "timestamp",
+        ]
+        read_only_fields = fields
+
+
 class ClauseReviewActionSerializer(serializers.Serializer):
     candidate_id = serializers.CharField(max_length=100)
     status = serializers.ChoiceField(
@@ -67,7 +126,23 @@ class ClauseReviewActionSerializer(serializers.Serializer):
         max_length=500,
         required=False,
         allow_blank=True,
+        trim_whitespace=True,
     )
+
+    def validate(self, attrs):
+        status_value = attrs.get("status")
+        reason = (attrs.get("reason") or "").strip()
+        if status_value in {"APPROVED", "REJECTED"} and not reason:
+            raise serializers.ValidationError(
+                {
+                    "reason": (
+                        "A non-empty reason is required when approving or "
+                        "rejecting a clause."
+                    )
+                }
+            )
+        attrs["reason"] = reason
+        return attrs
 
 
 class EvidenceSerializer(serializers.ModelSerializer):

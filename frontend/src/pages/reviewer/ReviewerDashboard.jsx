@@ -49,6 +49,8 @@ export default function ReviewerDashboard() {
     }
   }, [])
 
+  const hasProcessingCases = cases.some((c) => c.case_status === 'PROCESSING')
+
   useEffect(() => {
     let active = true
     async function init() {
@@ -63,12 +65,6 @@ export default function ReviewerDashboard() {
       }
     }
 
-    const timer = setInterval(() => {
-      if (active && (typeof document === 'undefined' || !document.hidden)) {
-        loadCases({ silent: true })
-      }
-    }, POLL_INTERVAL_MS)
-
     function handleFocusOrVisible() {
       if (active && (typeof document === 'undefined' || !document.hidden)) {
         loadCases({ silent: true })
@@ -80,11 +76,22 @@ export default function ReviewerDashboard() {
 
     return () => {
       active = false
-      clearInterval(timer)
       window.removeEventListener('focus', handleFocusOrVisible)
       document.removeEventListener('visibilitychange', handleFocusOrVisible)
     }
   }, [loadCases])
+
+  useEffect(() => {
+    if (IS_DEV_SAMPLE_MODE || !hasProcessingCases) {
+      return undefined
+    }
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        loadCases({ silent: true })
+      }
+    }, POLL_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [hasProcessingCases, loadCases])
 
   return (
     <section className="page space-y-6">

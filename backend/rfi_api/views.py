@@ -3,6 +3,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.db import connection
+from django.http import HttpResponse
 from django.utils import timezone
 
 from auth_api.authentication import StrictCookieJWTAuthentication
@@ -10,8 +11,10 @@ from auth_api.permissions import IsReviewerOrAdmin
 from auth_api.principal import ReviewerPrincipal
 from integration.pipeline import intake_uploaded_case, process_case_pipeline
 from integration.reviewer_service import (
+    MaskedPreviewError,
     ReviewerDecisionError,
     get_reviewer_case_detail,
+    get_reviewer_masked_page_image,
     list_reviewer_cases,
     record_reviewer_decision,
 )
@@ -375,6 +378,43 @@ class CaseEvidenceView(APIView):
                     "success": False,
                     "status": "EVIDENCE_UNAVAILABLE",
                     "message": str(exc),
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+
+class ReviewerMaskedDocumentPreviewView(APIView):
+    authentication_classes = [StrictCookieJWTAuthentication]
+    permission_classes = [IsReviewerOrAdmin]
+
+    def get(self, request, case_id, doc_id, page_number):
+        try:
+            sb = get_primary_client()
+            image_bytes = get_reviewer_masked_page_image(
+                sb,
+                case_id=str(case_id),
+                doc_id=str(doc_id),
+                page_number=int(page_number),
+            )
+            response = HttpResponse(image_bytes, content_type="image/png")
+            response["Cache-Control"] = "private, no-store"
+            response["X-Content-Type-Options"] = "nosniff"
+            return response
+        except MaskedPreviewError as exc:
+            return Response(
+                {
+                    "success": False,
+                    "status": exc.code,
+                    "message": exc.message,
+                },
+                status=exc.status_code,
+            )
+        except Exception:
+            return Response(
+                {
+                    "success": False,
+                    "status": "PREVIEW_STORAGE_UNAVAILABLE",
+                    "message": "Unable to retrieve masked document preview.",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
