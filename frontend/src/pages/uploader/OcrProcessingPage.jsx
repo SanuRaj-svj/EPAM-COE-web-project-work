@@ -23,6 +23,10 @@ export default function OcrProcessingPage() {
     }
   }, [])
 
+  const hasActiveJobs = jobs.some((j) =>
+    ['QUEUED', 'RUNNING'].includes(String(j.status || '').toUpperCase()),
+  )
+
   useEffect(() => {
     let active = true
     async function init() {
@@ -39,12 +43,20 @@ export default function OcrProcessingPage() {
       }
     }
     init()
-    const timer = setInterval(init, 5000)
     return () => {
       active = false
-      clearInterval(timer)
     }
   }, [])
+
+  useEffect(() => {
+    if (!hasActiveJobs) return undefined
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        load()
+      }
+    }, 15000)
+    return () => clearInterval(timer)
+  }, [hasActiveJobs, load])
 
   async function handleRunNow() {
     setRunning(true)

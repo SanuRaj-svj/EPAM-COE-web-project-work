@@ -15,6 +15,24 @@ MINIMAL_TABLES = {
     "uploader_audit_logs",
 }
 
+CASE_SUMMARY_COLUMNS = (
+    "case_id, case_number, patient_pseudo_id, hospital_reg_no, "
+    "uploaded_by_reviewer_id, pipeline_stage, total_documents, "
+    "created_at, updated_at, case_audit_summary"
+)
+
+DOC_STATUS_COLUMNS = (
+    "doc_id, case_id, file_name, document_type, "
+    "processing_status, document_status"
+)
+
+RFI_STATUS_COLUMNS = "rfi_id, case_id, rfi_status, updated_at, created_at"
+
+RFI_LIST_COLUMNS = (
+    "rfi_id, case_id, matched_package_code, match_status, "
+    "rfi_status, rfi_message, missing_documents, created_at, updated_at"
+)
+
 
 class CanonicalPersistenceError(RuntimeError):
     """Raised when the canonical Supabase schema/table or connection is unavailable.
@@ -197,18 +215,72 @@ def user_can_access_case(case_row: dict[str, Any], user, sb=None, _org_cache: di
     return False
 
 
-def list_cases_for_user(sb, user) -> list[dict[str, Any]]:
-    rows = _rows(sb.table("claims_cases").select("*"))
-    org_cache: dict[str, str] = {}
+def _batch_owner_organizations(sb, owner_ids: set[str]) -> dict[str, str]:
+    clean = [oid for oid in owner_ids if oid]
+    if not clean:
+        return {}
+    try:
+        rows = _rows(
+            sb.table("reviewers")
+            .select("reviewer_id, organization_name")
+            .in_("reviewer_id", clean)
+        )
+        return {
+            str(r.get("reviewer_id") or ""): str(r.get("organization_name") or "")
+            for r in rows
+            if r.get("reviewer_id")
+        }
+    except Exception:
+        return {}
+
+
+def list_cases_for_user(
+    sb,
+    user,
+    *,
+    columns: str = "*",
+) -> list[dict[str, Any]]:
+    rows = _rows(sb.table("claims_cases").select(columns))
+    owner_ids = {
+        str(r.get("uploaded_by_reviewer_id") or "")
+        for r in rows
+        if r.get("uploaded_by_reviewer_id")
+    }
+    org_cache = (
+        _batch_owner_organizations(sb, owner_ids)
+        if getattr(user, "role", "") == "UPLOADER"
+        and str(getattr(user, "organization_name", "") or "").strip()
+        else {}
+    )
     filtered = [r for r in rows if user_can_access_case(r, user, sb=sb, _org_cache=org_cache)]
     filtered.sort(key=lambda r: str(r.get("updated_at") or r.get("created_at") or ""), reverse=True)
     return filtered
 
 
-def list_case_documents(sb, case_id: str) -> list[dict[str, Any]]:
-    rows = _rows(sb.table("claim_documents").select("*").eq("case_id", str(case_id)))
+def list_case_documents(sb, case_id: str, *, columns: str = "*") -> list[dict[str, Any]]:
+    rows = _rows(sb.table("claim_documents").select(columns).eq("case_id", str(case_id)))
     rows.sort(key=lambda r: str(r.get("file_name") or ""))
     return rows
+
+
+def list_documents_for_cases(
+    sb,
+    case_ids: list[str],
+    *,
+    columns: str = DOC_STATUS_COLUMNS,
+) -> dict[str, list[dict[str, Any]]]:
+    clean = [str(cid) for cid in dict.fromkeys(case_ids) if cid]
+    if not clean:
+        return {}
+    rows = _rows(sb.table("claim_documents").select(columns).in_("case_id", clean))
+    grouped: dict[str, list[dict[str, Any]]] = {cid: [] for cid in clean}
+    for r in rows:
+        cid = str(r.get("case_id") or "")
+        if cid in grouped:
+            grouped[cid].append(r)
+    for docs in grouped.values():
+        docs.sort(key=lambda r: str(r.get("file_name") or ""))
+    return grouped
 
 
 def get_document(sb, doc_id: str) -> dict[str, Any] | None:
@@ -216,13 +288,33 @@ def get_document(sb, doc_id: str) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
-def list_rfi_records(sb, *, case_id: str | None = None) -> list[dict[str, Any]]:
-    q = sb.table("rfi_records").select("*")
+def list_rfi_records(sb, *, case_id: str | None = None, columns: str = "*") -> list[dict[str, Any]]:
+    q = sb.table("rfi_records").select(columns)
     if case_id:
         q = q.eq("case_id", str(case_id))
     rows = _rows(q)
     rows.sort(key=lambda r: str(r.get("updated_at") or r.get("created_at") or ""), reverse=True)
     return rows
+
+
+def list_rfi_records_for_cases(
+    sb,
+    case_ids: list[str],
+    *,
+    columns: str = RFI_STATUS_COLUMNS,
+) -> dict[str, list[dict[str, Any]]]:
+    clean = [str(cid) for cid in dict.fromkeys(case_ids) if cid]
+    if not clean:
+        return {}
+    rows = _rows(sb.table("rfi_records").select(columns).in_("case_id", clean))
+    grouped: dict[str, list[dict[str, Any]]] = {cid: [] for cid in clean}
+    for r in rows:
+        cid = str(r.get("case_id") or "")
+        if cid in grouped:
+            grouped[cid].append(r)
+    for rfis in grouped.values():
+        rfis.sort(key=lambda r: str(r.get("updated_at") or r.get("created_at") or ""), reverse=True)
+    return grouped
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +339,39 @@ def list_review_tasks(
     if task_status:
         filters["task_status"] = task_status
     return _table_select(sb, "document_review_tasks", filters, order_col="created_at", desc=True)
+
+
+def list_review_tasks_for_cases(
+    sb,
+    case_ids: list[str],
+    *,
+    doc_id: str | None = None,
+    task_type: str | None = None,
+    task_status: str | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    clean = [str(cid) for cid in dict.fromkeys(case_ids) if cid]
+    if not clean:
+        return {}
+    try:
+        q = sb.table("document_review_tasks").select("*").in_("case_id", clean)
+        if doc_id:
+            q = q.eq("doc_id", str(doc_id))
+        if task_type:
+            q = q.eq("task_type", task_type)
+        if task_status:
+            q = q.eq("task_status", task_status)
+        if hasattr(q, "order"):
+            q = q.order("created_at", desc=True)
+        rows = _rows(q)
+    except Exception as exc:
+        logger.error("Canonical Supabase batch select failed on document_review_tasks: %s", type(exc).__name__)
+        _raise_canonical_error("select", "document_review_tasks", exc)
+    grouped: dict[str, list[dict[str, Any]]] = {cid: [] for cid in clean}
+    for r in rows:
+        cid = str(r.get("case_id") or "")
+        if cid in grouped:
+            grouped[cid].append(r)
+    return grouped
 
 
 def get_review_task(sb, task_id: str) -> dict[str, Any] | None:
@@ -424,6 +549,31 @@ def list_rfi_missing_doc_items(
     rows = _table_select(sb, "rfi_missing_doc_responses", filters, order_col="created_at", desc=False)
     rows.sort(key=lambda r: (0 if r.get("requirement_type") == "MANDATORY" else 1, str(r.get("requirement_id") or "")))
     return rows
+
+
+def list_rfi_missing_doc_items_for_cases(
+    sb,
+    case_ids: list[str],
+) -> dict[str, list[dict[str, Any]]]:
+    clean = [str(cid) for cid in dict.fromkeys(case_ids) if cid]
+    if not clean:
+        return {}
+    try:
+        q = sb.table("rfi_missing_doc_responses").select("*").in_("case_id", clean)
+        if hasattr(q, "order"):
+            q = q.order("created_at", desc=False)
+        rows = _rows(q)
+    except Exception as exc:
+        logger.error("Canonical Supabase batch select failed on rfi_missing_doc_responses: %s", type(exc).__name__)
+        _raise_canonical_error("select", "rfi_missing_doc_responses", exc)
+    grouped: dict[str, list[dict[str, Any]]] = {cid: [] for cid in clean}
+    for r in rows:
+        cid = str(r.get("case_id") or "")
+        if cid in grouped:
+            grouped[cid].append(r)
+    for items in grouped.values():
+        items.sort(key=lambda r: (0 if r.get("requirement_type") == "MANDATORY" else 1, str(r.get("requirement_id") or "")))
+    return grouped
 
 
 def update_rfi_missing_doc_item(sb, item_id: str, fields: dict[str, Any]) -> list[dict[str, Any]]:

@@ -216,7 +216,17 @@ class BaseUploaderAPIView(APIView):
 class DashboardSummaryView(BaseUploaderAPIView):
     def get(self, request):
         sb = get_primary_client()
-        cases = repo.list_cases_for_user(sb, request.user)
+        cases = repo.list_cases_for_user(sb, request.user, columns=repo.CASE_SUMMARY_COLUMNS)
+        case_ids = [str(c["case_id"]) for c in cases]
+
+        docs_by_case = repo.list_documents_for_cases(sb, case_ids, columns=repo.DOC_STATUS_COLUMNS)
+        tasks_by_case = repo.list_review_tasks_for_cases(sb, case_ids)
+        rfi_items_by_case = repo.list_rfi_missing_doc_items_for_cases(sb, case_ids)
+        rfis_by_case = repo.list_rfi_records_for_cases(sb, case_ids, columns=repo.RFI_STATUS_COLUMNS)
+        jobs_by_case: dict[str, list[dict]] = {cid: [] for cid in case_ids}
+        if case_ids:
+            for j in ProcessingJob.objects.filter(case_id__in=case_ids, status__in=["QUEUED", "RUNNING"]):
+                jobs_by_case.setdefault(str(j.case_id), []).append(j.to_dict())
 
         total_cases = len(cases)
         total_docs = 0
@@ -229,14 +239,11 @@ class DashboardSummaryView(BaseUploaderAPIView):
         enriched_cases = []
         for c in cases:
             cid = str(c["case_id"])
-            docs = repo.list_case_documents(sb, cid)
-            tasks = repo.list_review_tasks(sb, case_id=cid)
-            rfi_items = repo.list_rfi_missing_doc_items(sb, case_id=cid)
-            rfis = repo.list_rfi_records(sb, case_id=cid)
-            active_jobs = [
-                j.to_dict()
-                for j in ProcessingJob.objects.filter(case_id=cid, status__in=["QUEUED", "RUNNING"])
-            ]
+            docs = docs_by_case.get(cid, [])
+            tasks = tasks_by_case.get(cid, [])
+            rfi_items = rfi_items_by_case.get(cid, [])
+            rfis = rfis_by_case.get(cid, [])
+            active_jobs = jobs_by_case.get(cid, [])
             u_status, doc_statuses = derive_case_uploader_status(
                 sb,
                 c,
@@ -301,18 +308,26 @@ class CaseListView(BaseUploaderAPIView):
     def get(self, request):
         sb = get_primary_client()
         status_filter = str(request.query_params.get("status") or "").strip().upper()
-        cases = repo.list_cases_for_user(sb, request.user)
+        cases = repo.list_cases_for_user(sb, request.user, columns=repo.CASE_SUMMARY_COLUMNS)
+        case_ids = [str(c["case_id"]) for c in cases]
+
+        docs_by_case = repo.list_documents_for_cases(sb, case_ids, columns=repo.DOC_STATUS_COLUMNS)
+        tasks_by_case = repo.list_review_tasks_for_cases(sb, case_ids)
+        rfi_items_by_case = repo.list_rfi_missing_doc_items_for_cases(sb, case_ids)
+        rfis_by_case = repo.list_rfi_records_for_cases(sb, case_ids, columns=repo.RFI_STATUS_COLUMNS)
+        jobs_by_case: dict[str, list[dict]] = {cid: [] for cid in case_ids}
+        if case_ids:
+            for j in ProcessingJob.objects.filter(case_id__in=case_ids, status__in=["QUEUED", "RUNNING"]):
+                jobs_by_case.setdefault(str(j.case_id), []).append(j.to_dict())
+
         items = []
         for c in cases:
             cid = str(c["case_id"])
-            docs = repo.list_case_documents(sb, cid)
-            tasks = repo.list_review_tasks(sb, case_id=cid)
-            rfi_items = repo.list_rfi_missing_doc_items(sb, case_id=cid)
-            rfis = repo.list_rfi_records(sb, case_id=cid)
-            active_jobs = [
-                j.to_dict()
-                for j in ProcessingJob.objects.filter(case_id=cid, status__in=["QUEUED", "RUNNING"])
-            ]
+            docs = docs_by_case.get(cid, [])
+            tasks = tasks_by_case.get(cid, [])
+            rfi_items = rfi_items_by_case.get(cid, [])
+            rfis = rfis_by_case.get(cid, [])
+            active_jobs = jobs_by_case.get(cid, [])
             u_status, _ = derive_case_uploader_status(
                 sb,
                 c,
@@ -524,16 +539,22 @@ class OCRBlockListView(BaseUploaderAPIView):
         filter_doc_id = request.query_params.get("doc_id")
         include_unreadable = str(request.query_params.get("include_unreadable", "false")).lower() == "true"
 
-        cases = repo.list_cases_for_user(sb, request.user)
+        cases = repo.list_cases_for_user(sb, request.user, columns=repo.CASE_SUMMARY_COLUMNS)
         if filter_case_id:
             cases = [c for c in cases if str(c["case_id"]) == str(filter_case_id)]
+
+        case_ids = [str(c["case_id"]) for c in cases]
+        docs_by_case = repo.list_documents_for_cases(sb, case_ids, columns="doc_id, case_id, file_name")
+        tasks_by_case = repo.list_review_tasks_for_cases(
+            sb, case_ids, doc_id=filter_doc_id, task_type="TEXT_CORRECTION"
+        )
 
         allowed_statuses = {"OPEN", "UNREADABLE"} if include_unreadable else {"OPEN"}
         blocks = []
         for c in cases:
             cid = str(c["case_id"])
-            docs = {str(d["doc_id"]): d.get("file_name") for d in repo.list_case_documents(sb, cid)}
-            for t in repo.list_review_tasks(sb, case_id=cid, doc_id=filter_doc_id, task_type="TEXT_CORRECTION"):
+            docs = {str(d["doc_id"]): d.get("file_name") for d in docs_by_case.get(cid, [])}
+            for t in tasks_by_case.get(cid, []):
                 if t.get("task_status") in allowed_statuses:
                     blocks.append(_serialize_text_task(t, c, docs.get(str(t.get("doc_id")))))
         return Response({"success": True, "blocks": blocks})
@@ -577,15 +598,21 @@ class RescanRequestListView(BaseUploaderAPIView):
         sb = get_primary_client()
         filter_case_id = request.query_params.get("case_id")
         filter_status = request.query_params.get("status")
-        cases = repo.list_cases_for_user(sb, request.user)
+        cases = repo.list_cases_for_user(sb, request.user, columns=repo.CASE_SUMMARY_COLUMNS)
         if filter_case_id:
             cases = [c for c in cases if str(c["case_id"]) == str(filter_case_id)]
+
+        case_ids = [str(c["case_id"]) for c in cases]
+        docs_by_case = repo.list_documents_for_cases(sb, case_ids, columns="doc_id, case_id, file_name, preview_storage_paths")
+        tasks_by_case = repo.list_review_tasks_for_cases(
+            sb, case_ids, task_type="PAGE_RESCAN", task_status=filter_status
+        )
 
         items = []
         for c in cases:
             cid = str(c["case_id"])
-            docs = {str(d["doc_id"]): d for d in repo.list_case_documents(sb, cid)}
-            for t in repo.list_review_tasks(sb, case_id=cid, task_type="PAGE_RESCAN", task_status=filter_status):
+            docs = {str(d["doc_id"]): d for d in docs_by_case.get(cid, [])}
+            for t in tasks_by_case.get(cid, []):
                 items.append(_serialize_rescan_task(t, c, docs.get(str(t.get("doc_id")))))
         return Response({"success": True, "rescan_requests": items})
 
@@ -645,16 +672,21 @@ class RFIListView(BaseUploaderAPIView):
     def get(self, request):
         sb = get_primary_client()
         filter_case_id = request.query_params.get("case_id")
-        cases = repo.list_cases_for_user(sb, request.user)
+        cases = repo.list_cases_for_user(sb, request.user, columns=repo.CASE_SUMMARY_COLUMNS)
         if filter_case_id:
             cases = [c for c in cases if str(c["case_id"]) == str(filter_case_id)]
+
+        case_ids = [str(c["case_id"]) for c in cases]
+        rfis_by_case = repo.list_rfi_records_for_cases(sb, case_ids, columns=repo.RFI_LIST_COLUMNS)
+        all_items_by_case = repo.list_rfi_missing_doc_items_for_cases(sb, case_ids)
 
         rfis_out = []
         for c in cases:
             cid = str(c["case_id"])
-            for r in repo.list_rfi_records(sb, case_id=cid):
+            case_items = all_items_by_case.get(cid, [])
+            for r in rfis_by_case.get(cid, []):
                 rfi_id = str(r.get("rfi_id") or "")
-                items = repo.list_rfi_missing_doc_items(sb, case_id=cid, rfi_id=rfi_id)
+                items = [it for it in case_items if str(it.get("rfi_id") or "") == rfi_id]
                 rfis_out.append({
                     "rfi_id": rfi_id,
                     "case_id": cid,
@@ -712,7 +744,10 @@ class ProcessingJobListView(BaseUploaderAPIView):
     def get(self, request):
         sb = get_primary_client()
         filter_case_id = request.query_params.get("case_id")
-        cases = repo.list_cases_for_user(sb, request.user)
+        cases = repo.list_cases_for_user(
+            sb, request.user,
+            columns="case_id, case_number, hospital_reg_no, uploaded_by_reviewer_id, case_audit_summary",
+        )
         case_num_map = {str(c["case_id"]): c.get("case_number") for c in cases}
         qs = ProcessingJob.objects.all().order_by("-created_at")
         if filter_case_id:

@@ -795,19 +795,19 @@ def evaluate_and_persist_reviewer_results(
 
 
 def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
-    raw_cases = (
+    cases_query = (
         sb.table("claims_cases")
         .select(
             "case_id, case_number, patient_pseudo_id, hospital_reg_no, "
-            "package_code, primary_diagnosis, requested_procedure, "
+            "package_code, primary_diagnosis, requested_procedure, admission_date, "
             "admissibility_score, case_status, pipeline_stage, "
-            "total_documents, created_at, updated_at, case_audit_summary, master_fhir_bundle_json"
+            "total_documents, created_at, updated_at, case_audit_summary"
         )
         .order("created_at", desc=True)
-        .execute()
-        .data
-        or []
     )
+    if hasattr(cases_query, "limit"):
+        cases_query = cases_query.limit(limit)
+    raw_cases = cases_query.execute().data or []
 
     cases: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -820,40 +820,42 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
         if len(cases) >= limit:
             break
 
+    case_ids = [str(c["case_id"]) for c in cases]
     docs_by_case: dict[str, list[dict[str, Any]]] = {}
-    try:
-        doc_rows = (
-            sb.table("claim_documents")
-            .select("doc_id, case_id, file_name, processing_status, document_status, redacted_ocr_json")
-            .execute()
-            .data
-            or []
-        )
-        for doc in doc_rows:
-            cid = str(doc.get("case_id") or "")
-            if cid:
-                docs_by_case.setdefault(cid, []).append(doc)
-    except Exception as exc:
-        _log_retrieval_failure("case document retrieval", exc)
-        docs_by_case = {}
+    if case_ids:
+        try:
+            doc_query = sb.table("claim_documents").select(
+                "doc_id, case_id, file_name, processing_status, document_status"
+            )
+            if hasattr(doc_query, "in_"):
+                doc_query = doc_query.in_("case_id", case_ids)
+            doc_rows = doc_query.execute().data or []
+            for doc in doc_rows:
+                cid = str(doc.get("case_id") or "")
+                if cid:
+                    docs_by_case.setdefault(cid, []).append(doc)
+        except Exception as exc:
+            _log_retrieval_failure("case document retrieval", exc)
+            docs_by_case = {}
 
     rfis_by_case: dict[str, dict[str, Any]] = {}
-    try:
-        rfi_rows = (
-            sb.table("rfi_records")
-            .select("case_id, rfi_status, matched_package_code, missing_documents")
-            .execute()
-            .data
-            or []
-        )
-        for row in rfi_rows:
-            cid = str(row.get("case_id") or "")
-            if cid:
-                rfis_by_case[cid] = row
-    except Exception as exc:
-        _log_retrieval_failure("RFI retrieval", exc)
+    if case_ids:
+        try:
+            rfi_query = sb.table("rfi_records").select(
+                "case_id, rfi_status, matched_package_code, missing_documents"
+            )
+            if hasattr(rfi_query, "in_"):
+                rfi_query = rfi_query.in_("case_id", case_ids)
+            rfi_rows = rfi_query.execute().data or []
+            for row in rfi_rows:
+                cid = str(row.get("case_id") or "")
+                if cid:
+                    rfis_by_case[cid] = row
+        except Exception as exc:
+            _log_retrieval_failure("RFI retrieval", exc)
 
-    jobs_by_case = _load_jobs_by_case([str(c["case_id"]) for c in cases])
+    jobs_by_case = _load_jobs_by_case(case_ids)
+    policy_meta_cache: dict[tuple[Any, ...], tuple[list[dict[str, Any]], dict[str, Any]]] = {}
 
     items: list[dict[str, Any]] = []
     for c in cases:
@@ -864,11 +866,86 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
         team2_sprint2 = audit.get("sprint2_team2") if isinstance(audit.get("sprint2_team2"), dict) else {}
         rfi = rfis_by_case.get(cid, {})
 
-        team1_clauses, policy_meta = _load_team1_clauses(c, include_clauses=False)
+        # Preserve fallback to master_fhir_bundle_json.admission_date only when
+        # policy identity metadata actually exists on the case (avoid extra DB reads
+        # for cases missing insurer/product/version).
+        identity, identity_error = _resolve_case_policy_identity(c)
+        if identity_error == "POLICY_IDENTITY_MISSING" and not c.get("admission_date"):
+            ctx_sources = [
+                audit.get("case_context") if isinstance(audit.get("case_context"), dict) else {},
+                audit.get("policy_identity") if isinstance(audit.get("policy_identity"), dict) else {},
+                audit.get("policy_context") if isinstance(audit.get("policy_context"), dict) else {},
+                c,
+            ]
+            ins, _ = _extract_explicit_field(ctx_sources, _INSURER_FIELD_ALIASES)
+            prod, _ = _extract_explicit_field(ctx_sources, _PRODUCT_FIELD_ALIASES)
+            ver, _ = _extract_explicit_field(ctx_sources, _VERSION_FIELD_ALIASES)
+            if ins and prod and ver:
+                try:
+                    fhir_rows = (
+                        sb.table("claims_cases")
+                        .select("master_fhir_bundle_json")
+                        .eq("case_id", cid)
+                        .execute()
+                        .data
+                        or []
+                    )
+                    if fhir_rows and fhir_rows[0].get("master_fhir_bundle_json"):
+                        c = {**c, "master_fhir_bundle_json": fhir_rows[0]["master_fhir_bundle_json"]}
+                        identity, identity_error = _resolve_case_policy_identity(c)
+                except Exception as exc:
+                    _log_retrieval_failure("case FHIR fallback retrieval", exc)
+
+        if identity and not identity_error:
+            cache_key = (
+                str(identity["insurer_name"]).lower(),
+                str(identity["product_name"]).lower(),
+                str(identity["policy_version"]).lower(),
+                identity["applicable_date"],
+            )
+            if cache_key not in policy_meta_cache:
+                policy_meta_cache[cache_key] = _load_team1_clauses(c, include_clauses=False)
+            team1_clauses, policy_meta = policy_meta_cache[cache_key]
+        else:
+            team1_clauses, policy_meta = _load_team1_clauses(c, include_clauses=False)
+
         health = _evaluate_health(c, case_docs, case_jobs)
         team2_out = None
         team4_out = None
         if health["pipeline_done"]:
+            stored_team2 = audit.get("sprint3_team2") if isinstance(audit.get("sprint3_team2"), dict) else None
+            stored_team4 = audit.get("sprint3_team4") if isinstance(audit.get("sprint3_team4"), dict) else None
+            needs_live_eval = policy_meta.get("available", True) and (
+                stored_team2 is None
+                or stored_team4 is None
+                or (stored_team2.get("policy_verification") or {}).get("approved_clauses_used")
+                != policy_meta.get("approved_clauses_count")
+                or audit.get("sprint3_policy_identity") != _policy_identity_snapshot(policy_meta)
+            )
+            if needs_live_eval and "master_fhir_bundle_json" not in c:
+                try:
+                    fhir_rows = (
+                        sb.table("claims_cases")
+                        .select("master_fhir_bundle_json")
+                        .eq("case_id", cid)
+                        .execute()
+                        .data
+                        or []
+                    )
+                    if fhir_rows:
+                        c = {**c, "master_fhir_bundle_json": fhir_rows[0].get("master_fhir_bundle_json")}
+                    ocr_rows = (
+                        sb.table("claim_documents")
+                        .select("doc_id, case_id, file_name, processing_status, document_status, redacted_ocr_json")
+                        .eq("case_id", cid)
+                        .execute()
+                        .data
+                        or []
+                    )
+                    if ocr_rows:
+                        case_docs = ocr_rows
+                except Exception as exc:
+                    _log_retrieval_failure("case live-eval payload retrieval", exc)
             team2_out, team4_out, _ = _resolve_team2_and_team4(c, case_docs, team1_clauses, policy_meta)
 
         has_ready_results = health["pipeline_done"] and _has_team1_2_4_results(

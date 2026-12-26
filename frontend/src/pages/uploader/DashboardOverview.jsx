@@ -42,6 +42,10 @@ export default function DashboardOverview() {
     }
   }, [])
 
+  const hasActiveWork =
+    Boolean(summary?.ocr_processing > 0) ||
+    recentCases.some((c) => ['PROCESSING', 'PACKAGE_MATCHING'].includes(String(c.uploader_status || '').toUpperCase()))
+
   useEffect(() => {
     let active = true
     async function init() {
@@ -59,12 +63,20 @@ export default function DashboardOverview() {
       }
     }
     init()
-    const timer = setInterval(init, 8000)
     return () => {
       active = false
-      clearInterval(timer)
     }
   }, [])
+
+  useEffect(() => {
+    if (!hasActiveWork) return undefined
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        load()
+      }
+    }, 20000)
+    return () => clearInterval(timer)
+  }, [hasActiveWork, load])
 
   return (
     <section className="page space-y-6">

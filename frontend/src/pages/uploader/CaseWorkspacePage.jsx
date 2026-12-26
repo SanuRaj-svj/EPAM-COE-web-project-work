@@ -64,6 +64,10 @@ export default function CaseWorkspacePage() {
     }
   }, [caseId])
 
+  const hasActiveCaseWork =
+    ['PROCESSING', 'PACKAGE_MATCHING'].includes(String(detail?.case?.uploader_status || '').toUpperCase()) ||
+    (detail?.jobs || []).some((j) => ['QUEUED', 'RUNNING'].includes(String(j.status || '').toUpperCase()))
+
   useEffect(() => {
     let active = true
     async function init() {
@@ -80,12 +84,20 @@ export default function CaseWorkspacePage() {
       }
     }
     init()
-    const timer = setInterval(init, 6000)
     return () => {
       active = false
-      clearInterval(timer)
     }
   }, [caseId])
+
+  useEffect(() => {
+    if (!caseId || !hasActiveCaseWork) return undefined
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        load()
+      }
+    }, 15000)
+    return () => clearInterval(timer)
+  }, [caseId, hasActiveCaseWork, load])
 
   function handleSelectTab(tabId) {
     setActiveTab(tabId)
