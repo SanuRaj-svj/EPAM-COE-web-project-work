@@ -20,8 +20,7 @@ CREATE TABLE IF NOT EXISTS public.reviewers (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_reviewers_official_email
-    ON public.reviewers (official_email);
+-- UNIQUE (official_email) already provides a covering unique index.
 
 CREATE INDEX IF NOT EXISTS idx_reviewers_role_status
     ON public.reviewers (role, account_status);

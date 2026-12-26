@@ -24,8 +24,8 @@ def connect():
     return create_client(url, key)
 
 
-def updates_for(case_row, result):
-    """Columns to write. A value someone else set is never overwritten."""
+def updates_for(case_row, result, *, sync_columns: bool = False):
+    """Columns to write. Preserves human-set values unless sync_columns=True."""
     audit = dict(case_row.get("case_audit_summary") or {})
     ours = (audit.get(KEY) or {}).get("written_columns", {})
     selected = result["selected_package"]
@@ -37,7 +37,7 @@ def updates_for(case_row, result):
     update, written = {}, {}
     for col, value in wanted.items():
         current = case_row.get(col)
-        if current and current != ours.get(col):
+        if not sync_columns and current and current != ours.get(col):
             if value and current != value:
                 result["review_flags"].append(f"{col} already '{current}', engine found '{value}': left unchanged")
             continue
@@ -53,7 +53,7 @@ def updates_for(case_row, result):
     return update
 
 
-def run(sb, cat, case_numbers=None, dry=False, force=False):
+def run(sb, cat, case_numbers=None, dry=False, force=False, sync_columns=False):
     rows = (sb.table("claims_cases")
             .select("case_id, case_number, package_code, primary_diagnosis, requested_procedure, "
                     "case_audit_summary, master_fhir_bundle_json")
@@ -84,7 +84,7 @@ def run(sb, cat, case_numbers=None, dry=False, force=False):
                 texts.append((d["file_name"], text, doc_category))
             result = evaluate(cat, build_case(cn, texts, row["master_fhir_bundle_json"]))
             result["rfi_draft"] = rfi_draft(result)
-            update = updates_for(row, result)
+            update = updates_for(row, result, sync_columns=sync_columns)
             if not dry:
                 sb.table("claims_cases").update(update).eq("case_id", row["case_id"]).execute()
             done += 1
@@ -99,4 +99,4 @@ def run(sb, cat, case_numbers=None, dry=False, force=False):
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    run(connect(), Catalog(), args or None, "--dry-run" in sys.argv, "--force" in sys.argv)
+    run(connect(), Catalog(), args or None, "--dry-run" in sys.argv, "--force" in sys.argv, "--sync-columns" in sys.argv)

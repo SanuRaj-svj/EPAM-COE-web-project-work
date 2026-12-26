@@ -13,5 +13,4 @@ CREATE TABLE IF NOT EXISTS public.rfi_records (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_rfi_records_case_id
-    ON public.rfi_records (case_id);
+-- UNIQUE (case_id) already provides a covering unique index.
