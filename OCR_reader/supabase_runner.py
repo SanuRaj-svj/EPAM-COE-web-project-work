@@ -292,6 +292,7 @@ def _save_document_row(row, doc, size_bytes, preview_paths):
     status = _doc_db_status(doc)
     update = {
         "raw_ocr_json": doc,
+        "is_raw_pii_purged": False,
         "source_size_bytes": size_bytes,
         "processing_status": status,
         "preview_storage_paths": preview_paths,
@@ -762,6 +763,7 @@ def run_supabase_batch_pipeline(supabase_client, case_numbers=None, force_reproc
         next_stage = _next_pipeline_stage(bundle)
         case_update = {
             "master_ocr_bundle_json": bundle,
+            "is_master_pii_purged": False,
             "case_audit_summary": bundle["case_audit_summary"],
         }
         if next_stage:
