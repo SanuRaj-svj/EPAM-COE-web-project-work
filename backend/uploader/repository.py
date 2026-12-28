@@ -131,14 +131,14 @@ def _table_insert_many(sb, table_name: str, records: list[dict[str, Any]]) -> li
         _raise_canonical_error("insert", table_name, exc)
 
 
-def _update_review_tasks(sb, task_ids: list[str], fields: dict[str, Any]) -> list[dict[str, Any]]:
-    if not task_ids:
+def _table_update_in(sb, table_name: str, id_field: str, ids: list[str], fields: dict[str, Any]) -> list[dict[str, Any]]:
+    if not ids:
         return []
     try:
-        return _rows(sb.table("document_review_tasks").update(fields).in_("task_id", task_ids))
+        return _rows(sb.table(table_name).update(fields).in_(id_field, ids))
     except Exception as exc:
-        logger.error("Canonical Supabase update failed on %s: %s", "document_review_tasks", type(exc).__name__)
-        _raise_canonical_error("update", "document_review_tasks", exc)
+        logger.error("Canonical Supabase update failed on %s: %s", table_name, type(exc).__name__)
+        _raise_canonical_error("update", table_name, exc)
 
 
 def delete_storage_objects(sb, bucket: str, paths: list[str | None]) -> None:
@@ -508,12 +508,12 @@ def sync_review_tasks_from_ocr(
                     files_to_cleanup.append(old_t["file_reference"])
                 superseded_ids.append(old_t["task_id"])
 
-    _update_review_tasks(sb, superseded_ids, {
+    _table_update_in(sb, "document_review_tasks", "task_id", superseded_ids, {
         "task_status": "SUPERSEDED",
         "file_reference": None,
         "resolved_at": now_iso(),
     })
-    created_or_updated.extend(_update_review_tasks(sb, resolved_ids, {
+    created_or_updated.extend(_table_update_in(sb, "document_review_tasks", "task_id", resolved_ids, {
         "task_status": "RESOLVED",
         "file_reference": None,
         "resolved_by": str(resolved_by) if resolved_by else None,
@@ -633,11 +633,15 @@ def sync_rfi_missing_doc_items(
 
     desired_keys = {(d["document_name"], d["requirement_type"]) for d in desired}
 
-    for prev in existing_items:
-        key = (prev.get("document_name"), prev.get("requirement_type"))
-        if key not in desired_keys and prev.get("fulfilment_status") in {"PENDING", "UPLOADED", "PROCESSING", "STILL_MISSING"}:
-            update_rfi_missing_doc_item(sb, prev["item_id"], {"fulfilment_status": "VERIFIED"})
+    verified_ids = [
+        prev["item_id"] for prev in existing_items
+        if (prev.get("document_name"), prev.get("requirement_type")) not in desired_keys
+        and prev.get("fulfilment_status") in {"PENDING", "UPLOADED", "PROCESSING", "STILL_MISSING"}
+    ]
+    _table_update_in(sb, "rfi_missing_doc_responses", "item_id", verified_ids,
+                     {"fulfilment_status": "VERIFIED", "updated_at": now_iso()})
 
+    new_items: list[dict[str, Any]] = []
     for d in desired:
         key = (d["document_name"], d["requirement_type"])
         prev = by_key.get(key)
@@ -654,10 +658,7 @@ def sync_rfi_missing_doc_items(
                 "fulfilment_status": new_status,
             })
         else:
-            _table_insert(
-                sb,
-                "rfi_missing_doc_responses",
-                {
+            new_items.append({
                     "item_id": str(uuid.uuid4()),
                     "rfi_id": rfi_id,
                     "case_id": case_id,
@@ -666,9 +667,8 @@ def sync_rfi_missing_doc_items(
                     "requirement_type": d["requirement_type"],
                     "reason": d["reason"],
                     "fulfilment_status": "PENDING",
-                },
-                id_field="item_id",
-            )
+                })
+    _table_insert_many(sb, "rfi_missing_doc_responses", new_items)
     return list_rfi_missing_doc_items(sb, case_id=case_id)
 
 
