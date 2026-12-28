@@ -116,6 +116,13 @@ def _serialize_document(sb, case_id: str, doc: dict, *, doc_tasks: list[dict] | 
 
     audit_summary = doc.get("audit_summary") if isinstance(doc.get("audit_summary"), dict) else {}
     explicit_kind = audit_summary.get("document_kind")
+    if active_jobs is None:
+        from .models import ProcessingJob
+
+        active_jobs = [
+            j.to_dict()
+            for j in ProcessingJob.objects.filter(doc_id=doc_id, status__in=["QUEUED", "RUNNING"])
+        ]
     doc_status = compute_document_status(sb, doc, doc_tasks=tasks, active_jobs=active_jobs)
     resolved_category = (
         ocr_data.get("detected_doc_category")

@@ -186,8 +186,7 @@ def compute_document_status(
     if ps == DB_DOC_OCR_PROCESSING:
         return DOC_PROCESSING_OCR
     if ps == DB_DOC_PENDING_OCR:
-        explicit = str(doc_row.get("document_status") or "").upper()
-        return explicit if explicit in {DOC_UPLOADED, DOC_QUEUED, DOC_REPROCESSING} else DOC_UPLOADED
+        return DOC_UPLOADED
 
     if ps == DB_DOC_PENDING_PII:
         has_open_text = any(
