@@ -23,7 +23,7 @@ CASE_SUMMARY_COLUMNS = (
 
 DOC_STATUS_COLUMNS = (
     "doc_id, case_id, file_name, document_type, "
-    "processing_status, document_status"
+    "processing_status"
 )
 
 RFI_STATUS_COLUMNS = "rfi_id, case_id, rfi_status, updated_at, created_at"

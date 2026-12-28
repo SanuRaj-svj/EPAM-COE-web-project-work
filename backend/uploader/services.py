@@ -280,10 +280,6 @@ def recompute_case_status(sb, case_id: str) -> dict[str, Any]:
     tasks = repo.list_review_tasks(sb, case_id=case_id)
     status, doc_statuses = derive_case_uploader_status(sb, case_row, docs=docs, tasks=tasks)
 
-    for d, d_status in zip(docs, doc_statuses):
-        if d.get("document_status") != d_status:
-            repo.safe_update_document(sb, str(d["doc_id"]), {"document_status": d_status})
-
     pipeline_stage = str(case_row.get("pipeline_stage") or "").upper()
     has_open_rescan = any(
         t.get("task_type") == "PAGE_RESCAN" and t.get("task_status") in {"OPEN", "UPLOADED"}
@@ -560,7 +556,6 @@ def upload_documents_to_case(
                 "file_name": orig_name,
                 "active_processed_storage_path": active_key,
                 "processing_status": DB_DOC_PENDING_OCR,
-                "document_status": DOC_QUEUED if enqueue_jobs else DOC_UPLOADED,
                 "raw_ocr_json": None,
                 "redacted_ocr_json": None,
                 "extracted_clinical_facts": None,
@@ -588,7 +583,6 @@ def upload_documents_to_case(
                 "file_name": orig_name,
                 "raw_storage_path": storage_key,
                 "processing_status": DB_DOC_PENDING_OCR,
-                "document_status": DOC_QUEUED if enqueue_jobs else DOC_UPLOADED,
                 "source_size_bytes": len(data),
                 "uploaded_by_reviewer_id": coordinator_id,
             }
@@ -598,6 +592,7 @@ def upload_documents_to_case(
             doc_row = inserted_docs[0]
             doc_id = str(doc_row["doc_id"])
 
+        doc_row = {**doc_row, "document_status": DOC_QUEUED if enqueue_jobs else DOC_UPLOADED}
         created_docs.append(doc_row)
         repo.log_audit(
             sb,
@@ -768,7 +763,6 @@ def submit_ocr_block_correction(
 
     repo.safe_update_document(sb, str(doc_id), {
         "raw_ocr_json": rebuilt,
-        "document_status": new_doc_status,
         "low_conf_line_count": len(remaining_open),
     })
 
@@ -853,7 +847,6 @@ def submit_page_replacement(
                 "rescan_reason": reason.strip() or t.get("rescan_reason"),
             })
 
-    repo.safe_update_document(sb, str(doc_id), {"document_status": DOC_REPROCESSING})
     cache_invalidation = _invalidate_stale_reviewer_cache(case_row)
     if cache_invalidation:
         repo.safe_update_case(sb, case_id, cache_invalidation)
@@ -921,7 +914,6 @@ def submit_document_replacement(
         "file_name": orig_name,
         "active_processed_storage_path": new_active_key,
         "processing_status": DB_DOC_PENDING_OCR,
-        "document_status": DOC_REPROCESSING if enqueue_jobs else DOC_UPLOADED,
         "raw_ocr_json": None,
         "redacted_ocr_json": None,
         "extracted_clinical_facts": None,
@@ -930,6 +922,8 @@ def submit_document_replacement(
         "source_size_bytes": len(data),
         "uploaded_by_reviewer_id": coordinator_id,
     })
+    if updated_doc:
+        updated_doc["document_status"] = DOC_REPROCESSING if enqueue_jobs else DOC_UPLOADED
 
     cache_invalidation = _invalidate_stale_reviewer_cache(case_row)
     if cache_invalidation:
@@ -1034,7 +1028,6 @@ def upload_missing_document_for_rfi(
         "file_name": stored_name,
         "raw_storage_path": storage_key,
         "processing_status": DB_DOC_PENDING_OCR,
-        "document_status": DOC_QUEUED if enqueue_jobs else DOC_UPLOADED,
         "source_size_bytes": len(data),
         "uploaded_by_reviewer_id": coordinator_id,
     }).execute().data or []
@@ -1066,7 +1059,7 @@ def upload_missing_document_for_rfi(
     updated_case = recompute_case_status(sb, case_id)
     return {
         "case": updated_case,
-        "document": doc_row,
+        "document": {**doc_row, "document_status": DOC_QUEUED if enqueue_jobs else DOC_UPLOADED},
         "rfi_item": updated_items[0] if updated_items else item,
         "job": job,
     }
