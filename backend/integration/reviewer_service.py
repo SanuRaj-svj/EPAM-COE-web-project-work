@@ -707,6 +707,9 @@ def _resolve_team2_and_team4(
         return None, None, f"Evaluation pending: {type(exc).__name__}"
 
 
+REVIEW_CASE_COLUMNS = "case_id,case_number,package_code,primary_diagnosis,requested_procedure,missing_mandatory_docs,admissibility_score,case_status,patient_pseudo_id,patient_gender,hospital_reg_no,doctor_reg_no,admission_date,discharge_date,claimed_amount,fraud_risk_score,fraud_flags,created_at,updated_at,pipeline_stage,total_documents,case_audit_summary,is_master_pii_purged,master_fhir_bundle_json,uploaded_by_reviewer_id,policy_document_id,policy_start_date,preauthorization_number,pre_existing_conditions"
+
+
 def evaluate_and_persist_reviewer_results(
     sb,
     case_id: str,
@@ -716,7 +719,7 @@ def evaluate_and_persist_reviewer_results(
     """Persist Team 1/2/4 evaluation on claims_cases once case processing finishes."""
     case_rows = (
         sb.table("claims_cases")
-        .select("*")
+        .select(REVIEW_CASE_COLUMNS)
         .eq("case_id", str(case_id))
         .execute()
         .data
@@ -978,7 +981,7 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
 def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
     case_rows = (
         sb.table("claims_cases")
-        .select("*")
+        .select(REVIEW_CASE_COLUMNS)
         .eq("case_id", str(case_id))
         .execute()
         .data
@@ -1177,7 +1180,7 @@ def record_reviewer_decision(
 
     rows = (
         sb.table("claims_cases")
-        .select("*")
+        .select("case_id, case_audit_summary")
         .eq("case_id", str(case_id))
         .execute()
         .data
