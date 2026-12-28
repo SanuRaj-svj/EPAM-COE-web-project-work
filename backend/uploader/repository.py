@@ -158,12 +158,27 @@ def delete_storage_objects(sb, bucket: str, paths: list[str | None]) -> None:
 # Existing canonical tables: claims_cases, claim_documents, rfi_records
 # ---------------------------------------------------------------------------
 
+CASE_DETAIL_COLUMNS = (
+    "case_id,case_number,package_code,primary_diagnosis,requested_procedure,missing_mandatory_docs,"
+    "admissibility_score,case_status,patient_pseudo_id,patient_gender,hospital_reg_no,doctor_reg_no,"
+    "admission_date,discharge_date,claimed_amount,fraud_risk_score,fraud_flags,created_at,updated_at,"
+    "pipeline_stage,total_documents,case_audit_summary,is_master_pii_purged,uploaded_by_reviewer_id,"
+    "policy_document_id,policy_start_date,preauthorization_number,pre_existing_conditions"
+)
+DOC_DETAIL_COLUMNS = (
+    "doc_id,case_id,file_name,document_type,raw_storage_path,preview_storage_paths,processing_status,"
+    "avg_ocr_confidence,low_conf_line_count,is_confidence_acceptable,rfi_reason,raw_ocr_json,"
+    "redacted_ocr_json,is_raw_pii_purged,uploaded_at,ocr_completed_at,pii_completed_at,"
+    "fhir_completed_at,source_size_bytes,audit_summary,uploaded_by_reviewer_id,active_processed_storage_path"
+)
+
+
 def get_case(sb, *, case_id: str | None = None, case_number: str | None = None) -> dict[str, Any] | None:
     if case_id:
-        rows = _rows(sb.table("claims_cases").select("*").eq("case_id", str(case_id)))
+        rows = _rows(sb.table("claims_cases").select(CASE_DETAIL_COLUMNS).eq("case_id", str(case_id)))
         return rows[0] if rows else None
     if case_number:
-        rows = _rows(sb.table("claims_cases").select("*").eq("case_number", str(case_number).strip()))
+        rows = _rows(sb.table("claims_cases").select(CASE_DETAIL_COLUMNS).eq("case_number", str(case_number).strip()))
         return rows[0] if rows else None
     return None
 
@@ -304,7 +319,7 @@ def list_documents_for_cases(
 
 
 def get_document(sb, doc_id: str) -> dict[str, Any] | None:
-    rows = _rows(sb.table("claim_documents").select("*").eq("doc_id", str(doc_id)))
+    rows = _rows(sb.table("claim_documents").select(DOC_DETAIL_COLUMNS).eq("doc_id", str(doc_id)))
     return rows[0] if rows else None
 
 
