@@ -24,18 +24,6 @@ REVIEWER_STATUS_PROCESSING = "PROCESSING"
 REVIEWER_STATUS_READY = "READY_FOR_REVIEW"
 REVIEWER_STATUS_FAILED = "PROCESSING_FAILED"
 
-_IN_PROGRESS_DOC_STATUSES = {
-    "UPLOADED",
-    "QUEUED",
-    "PROCESSING_OCR",
-    "ACTION_REQUIRED",
-    "RFI_RESCAN_REQUIRED",
-    "WAITING_FOR_REPLACEMENT",
-    "REPROCESSING",
-    "FAILED",
-}
-
-
 REVIEWER_DECISION_CHOICES = {
     "RECOMMEND_APPROVAL": "Recommend Approval",
     "RECOMMEND_REJECTION": "Recommend Rejection",
@@ -489,7 +477,6 @@ def _evaluate_health(
             d
             for d in docs
             if str(d.get("processing_status") or "").upper() == "FAILED"
-            or str(d.get("document_status") or "").upper() == "FAILED"
         ),
         None,
     )
@@ -503,7 +490,6 @@ def _evaluate_health(
 
     docs_ready = bool(docs) and all(
         str(d.get("processing_status") or "").upper() == "COMPLETED"
-        and str(d.get("document_status") or "").upper() not in _IN_PROGRESS_DOC_STATUSES
         for d in docs
     )
 
@@ -523,13 +509,10 @@ def _evaluate_health(
     if not pipeline_done and not is_failed:
         if pipeline_stage == "RFI_RESCAN_REQUIRED" or any(
             str(d.get("processing_status") or "").upper() == "RFI_BLURRY_SCAN"
-            or str(d.get("document_status") or "").upper() == "RFI_RESCAN_REQUIRED"
             for d in docs
         ):
             pending_reason = "Waiting for coordinator page replacement / clearer scan before downstream matching."
-        elif pipeline_stage == "PENDING_HUMAN_REVIEW" or any(
-            str(d.get("document_status") or "").upper() == "ACTION_REQUIRED" for d in docs
-        ):
+        elif pipeline_stage == "PENDING_HUMAN_REVIEW":
             pending_reason = "Waiting for coordinator OCR text verification before downstream matching."
         else:
             pending_reason = (
