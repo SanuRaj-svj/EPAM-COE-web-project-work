@@ -121,6 +121,26 @@ def _table_update(sb, table_name: str, match_filters: dict[str, Any], fields: di
         _raise_canonical_error("update", table_name, exc)
 
 
+def _table_insert_many(sb, table_name: str, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not records:
+        return []
+    try:
+        return _rows(sb.table(table_name).insert(records)) or records
+    except Exception as exc:
+        logger.error("Canonical Supabase insert failed on %s: %s", table_name, type(exc).__name__)
+        _raise_canonical_error("insert", table_name, exc)
+
+
+def _update_review_tasks(sb, task_ids: list[str], fields: dict[str, Any]) -> list[dict[str, Any]]:
+    if not task_ids:
+        return []
+    try:
+        return _rows(sb.table("document_review_tasks").update(fields).in_("task_id", task_ids))
+    except Exception as exc:
+        logger.error("Canonical Supabase update failed on %s: %s", "document_review_tasks", type(exc).__name__)
+        _raise_canonical_error("update", "document_review_tasks", exc)
+
+
 def delete_storage_objects(sb, bucket: str, paths: list[str | None]) -> None:
     """Best-effort cleanup of temporary files in private storage."""
     clean = [p for p in dict.fromkeys(paths) if isinstance(p, str) and p.strip()]
@@ -403,6 +423,10 @@ def sync_review_tasks_from_ocr(
     existing = list_review_tasks(sb, case_id=case_id, doc_id=doc_id)
     created_or_updated: list[dict[str, Any]] = []
     files_to_cleanup: list[str] = []
+    new_rescans: list[dict[str, Any]] = []
+    new_texts: list[dict[str, Any]] = []
+    superseded_ids: list[str] = []
+    resolved_ids: list[str] = []
 
     for pg in (ocr_doc or {}).get("pages", []):
         pno = int(pg.get("page_number", 0))
@@ -427,43 +451,27 @@ def sync_review_tasks_from_ocr(
             for old in open_text + (open_rescans if specific_page is not None else []):
                 if old.get("file_reference"):
                     files_to_cleanup.append(old["file_reference"])
-                update_review_task(sb, old["task_id"], {
-                    "task_status": "SUPERSEDED",
-                    "file_reference": None,
-                    "resolved_at": now_iso(),
-                })
+                superseded_ids.append(old["task_id"])
             if specific_page is not None or not open_rescans:
                 reasons = ", ".join(pg.get("rfi_reasons") or ["IMAGE_QUALITY_FAIL"])
-                task = _table_insert(
-                    sb,
-                    "document_review_tasks",
-                    {
-                        "task_id": str(uuid.uuid4()),
-                        "case_id": str(case_id),
-                        "doc_id": str(doc_id),
-                        "page_number": pno,
-                        "task_type": "PAGE_RESCAN",
-                        "task_status": "OPEN",
-                        "rescan_reason": f"Page {pno} could not be processed reliably ({reasons}). Please upload a clearer image of page {pno}.",
-                        "file_reference": pg.get("preprocessed_image_path"),
-                        "created_by": str(created_by) if created_by else None,
-                    },
-                    id_field="task_id",
-                )
-                created_or_updated.append(task)
+                new_rescans.append({
+                    "task_id": str(uuid.uuid4()),
+                    "case_id": str(case_id),
+                    "doc_id": str(doc_id),
+                    "page_number": pno,
+                    "task_type": "PAGE_RESCAN",
+                    "task_status": "OPEN",
+                    "rescan_reason": f"Page {pno} could not be processed reliably ({reasons}). Please upload a clearer image of page {pno}.",
+                    "file_reference": pg.get("preprocessed_image_path"),
+                    "created_by": str(created_by) if created_by else None,
+                })
             continue
 
         # Page quality passed -> resolve any open PAGE_RESCAN tasks and clean up temp preview
         for old_rescan in open_rescans:
             if old_rescan.get("file_reference"):
                 files_to_cleanup.append(old_rescan["file_reference"])
-            updated = update_review_task(sb, old_rescan["task_id"], {
-                "task_status": "RESOLVED",
-                "file_reference": None,
-                "resolved_by": str(resolved_by) if resolved_by else None,
-                "resolved_at": now_iso(),
-            })
-            created_or_updated.extend(updated)
+            resolved_ids.append(old_rescan["task_id"])
 
         # Create TEXT_CORRECTION tasks ONLY for uncertain blocks requiring uploader action
         open_by_block = {int(t.get("block_id")): t for t in open_text if t.get("block_id") is not None}
@@ -477,38 +485,42 @@ def sync_review_tasks_from_ocr(
                 bid = int(b["block_id"])
                 seen_blocks.add(bid)
                 if bid not in open_by_block:
-                    task = _table_insert(
-                        sb,
-                        "document_review_tasks",
-                        {
-                            "task_id": str(uuid.uuid4()),
-                            "case_id": str(case_id),
-                            "doc_id": str(doc_id),
-                            "page_number": pno,
-                            "task_type": "TEXT_CORRECTION",
-                            "task_status": "OPEN",
-                            "block_id": bid,
-                            "original_text": str(b.get("raw_text") or ""),
-                            "confidence": b.get("calibrated_confidence") if b.get("calibrated_confidence") is not None else b.get("raw_confidence"),
-                            "is_critical": bool(b.get("is_critical_field")),
-                            "bounding_box": b.get("bounding_box") or [],
-                            "file_reference": b.get("cropped_snippet_path"),
-                            "created_by": str(created_by) if created_by else None,
-                        },
-                        id_field="task_id",
-                    )
-                    created_or_updated.append(task)
+                    new_texts.append({
+                        "task_id": str(uuid.uuid4()),
+                        "case_id": str(case_id),
+                        "doc_id": str(doc_id),
+                        "page_number": pno,
+                        "task_type": "TEXT_CORRECTION",
+                        "task_status": "OPEN",
+                        "block_id": bid,
+                        "original_text": str(b.get("raw_text") or ""),
+                        "confidence": b.get("calibrated_confidence") if b.get("calibrated_confidence") is not None else b.get("raw_confidence"),
+                        "is_critical": bool(b.get("is_critical_field")),
+                        "bounding_box": b.get("bounding_box") or [],
+                        "file_reference": b.get("cropped_snippet_path"),
+                        "created_by": str(created_by) if created_by else None,
+                    })
 
         # Supersede stale open text tasks on this page if block no longer exists
         for bid, old_t in open_by_block.items():
             if bid not in seen_blocks:
                 if old_t.get("file_reference"):
                     files_to_cleanup.append(old_t["file_reference"])
-                update_review_task(sb, old_t["task_id"], {
-                    "task_status": "SUPERSEDED",
-                    "file_reference": None,
-                    "resolved_at": now_iso(),
-                })
+                superseded_ids.append(old_t["task_id"])
+
+    _update_review_tasks(sb, superseded_ids, {
+        "task_status": "SUPERSEDED",
+        "file_reference": None,
+        "resolved_at": now_iso(),
+    })
+    created_or_updated.extend(_update_review_tasks(sb, resolved_ids, {
+        "task_status": "RESOLVED",
+        "file_reference": None,
+        "resolved_by": str(resolved_by) if resolved_by else None,
+        "resolved_at": now_iso(),
+    }))
+    for batch in (new_rescans, new_texts):
+        created_or_updated.extend(_table_insert_many(sb, "document_review_tasks", batch))
 
     if files_to_cleanup:
         delete_storage_objects(sb, "processed-previews", files_to_cleanup)

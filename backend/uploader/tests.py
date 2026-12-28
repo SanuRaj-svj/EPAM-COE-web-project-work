@@ -194,7 +194,7 @@ class _FakeQuery:
 
     def insert(self, payload):
         self.mode = "insert"
-        self.payload = dict(payload)
+        self.payload = payload
         return self
 
     def update(self, payload):
@@ -250,14 +250,17 @@ class _FakeQuery:
         }
 
         if self.mode == "insert":
-            rec = dict(self.payload)
+            out = []
             pk = pk_map.get(self.table_name)
-            if pk and not rec.get(pk):
-                rec[pk] = str(uuid.uuid4())
-            rec.setdefault("created_at", now_iso)
-            rec.setdefault("updated_at", now_iso)
-            rows.append(rec)
-            return _FakeResponse([dict(rec)])
+            for item in (self.payload if isinstance(self.payload, list) else [self.payload]):
+                rec = dict(item)
+                if pk and not rec.get(pk):
+                    rec[pk] = str(uuid.uuid4())
+                rec.setdefault("created_at", now_iso)
+                rec.setdefault("updated_at", now_iso)
+                rows.append(rec)
+                out.append(dict(rec))
+            return _FakeResponse(out)
 
         if self.mode == "upsert":
             rec = dict(self.payload)
