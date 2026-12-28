@@ -98,6 +98,11 @@ def sanitize_invitation_row(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def reviewer_email_exists(sb, email: str) -> bool:
+    q = sb.table("reviewers").select("reviewer_id")
+    return bool(q.eq("official_email", normalize_email(email)).execute().data)
+
+
 def get_reviewer_by_email(sb, email: str) -> dict[str, Any] | None:
     rows = (
         sb.table("reviewers")

@@ -26,6 +26,7 @@ from .repository import (
     get_invitation_by_token_hash,
     get_refresh_token_by_hash,
     get_reviewer_by_email,
+    reviewer_email_exists,
     get_reviewer_by_id,
     list_invitations,
     list_reviewers,
@@ -193,7 +194,7 @@ class RegisterView(APIView):
                 status.HTTP_403_FORBIDDEN,
             )
 
-        if get_reviewer_by_email(sb, submitted_email):
+        if reviewer_email_exists(sb, submitted_email):
             return _error_response(
                 "EMAIL_ALREADY_REGISTERED",
                 "A reviewer account with this official email already exists.",
@@ -429,7 +430,7 @@ class AdminInvitationListCreateView(APIView):
         email = data["official_email"]
         sb = get_primary_client()
 
-        if get_reviewer_by_email(sb, email):
+        if reviewer_email_exists(sb, email):
             return _error_response(
                 "REVIEWER_ALREADY_EXISTS",
                 "A reviewer account already exists for this official email.",
