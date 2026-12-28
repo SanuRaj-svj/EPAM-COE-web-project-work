@@ -728,7 +728,7 @@ def evaluate_and_persist_reviewer_results(
 
     docs = (
         sb.table("claim_documents")
-        .select("doc_id, case_id, file_name, document_type, processing_status, document_status, redacted_ocr_json")
+        .select("doc_id, case_id, file_name, document_type, processing_status, redacted_ocr_json")
         .eq("case_id", str(case_id))
         .execute()
         .data
@@ -808,7 +808,7 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
     if case_ids:
         try:
             doc_query = sb.table("claim_documents").select(
-                "doc_id, case_id, file_name, processing_status, document_status"
+                "doc_id, case_id, file_name, processing_status"
             )
             if hasattr(doc_query, "in_"):
                 doc_query = doc_query.in_("case_id", case_ids)
@@ -919,7 +919,7 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
                         c = {**c, "master_fhir_bundle_json": fhir_rows[0].get("master_fhir_bundle_json")}
                     ocr_rows = (
                         sb.table("claim_documents")
-                        .select("doc_id, case_id, file_name, processing_status, document_status, redacted_ocr_json")
+                        .select("doc_id, case_id, file_name, processing_status, redacted_ocr_json")
                         .eq("case_id", cid)
                         .execute()
                         .data
@@ -992,7 +992,7 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
         sb.table("claim_documents")
         .select(
             "doc_id, case_id, file_name, document_type, processing_status, "
-            "document_status, redacted_ocr_json, extracted_clinical_facts, uploaded_at, audit_summary, rfi_reason"
+            "redacted_ocr_json, extracted_clinical_facts, uploaded_at, audit_summary, rfi_reason"
         )
         .eq("case_id", str(case_id))
         .order("uploaded_at", desc=False)
@@ -1013,6 +1013,10 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
 
     team1_clauses, policy_meta = _load_team1_clauses(case_row)
     jobs = _load_jobs_by_case([str(case_id)]).get(str(case_id), [])
+    from uploader.services import compute_document_status
+    from uploader import repository as uploader_repo
+    review_tasks = uploader_repo.list_review_tasks(sb, case_id=str(case_id))
+    active_jobs = [j.to_dict() for j in jobs]
     health = _evaluate_health(case_row, docs, jobs)
 
     team2_output: dict[str, Any] | None = None
@@ -1132,7 +1136,7 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
                 if isinstance(d.get("audit_summary"), dict)
                 else None,
                 "processing_status": d.get("processing_status"),
-                "document_status": d.get("document_status"),
+                "document_status": compute_document_status(sb, d, doc_tasks=[t for t in review_tasks if str(t.get("doc_id")) == str(d.get("doc_id"))], active_jobs=active_jobs),
                 "uploaded_at": d.get("uploaded_at"),
             }
             for d in docs
