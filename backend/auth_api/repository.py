@@ -110,7 +110,7 @@ def get_reviewer_by_email(sb, email: str) -> dict[str, Any] | None:
 def get_reviewer_by_id(sb, reviewer_id: str) -> dict[str, Any] | None:
     rows = (
         sb.table("reviewers")
-        .select("*")
+        .select(SAFE_REVIEWER_FIELDS)
         .eq("reviewer_id", str(reviewer_id))
         .execute()
         .data
