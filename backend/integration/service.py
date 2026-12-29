@@ -105,8 +105,16 @@ def _fetch_case(primary, case_id: str | None, case_number: str | None) -> dict[s
     return rows[0] if rows else None
 
 
+RFI_RECORD_COLUMNS = (
+    "rfi_id, case_id, case_number, rfi_status, match_status, "
+    "matched_package_code, confidence_score, missing_documents, "
+    "rfi_message, rfi_payload, rfi_html, team2_input_payload, "
+    "created_at, updated_at"
+)
+
+
 def _fetch_existing_rfi(primary, case_id: str):
-    rows = _rows(primary.table("rfi_records").select("*").eq("case_id", case_id))
+    rows = _rows(primary.table("rfi_records").select(RFI_RECORD_COLUMNS).eq("case_id", case_id))
     return rows[0] if rows else None
 
 
@@ -139,14 +147,20 @@ def _persist_team2_output(
     table = team2_client.table("package_matching_records")
 
     try:
-        by_number = _rows(
-            table.select("case_id, case_number")
-            .eq("case_number", case_number)
-        )
-        by_id = _rows(
-            table.select("case_id, case_number")
-            .eq("case_id", case_id)
-        )
+        sel = table.select("case_id, case_number")
+        if hasattr(sel, "or_") and not any(ch in case_number for ch in (",", "(", ")", '"')):
+            matches = _rows(sel.or_(f"case_number.eq.{case_number},case_id.eq.{case_id}"))
+            by_number = [r for r in matches if str(r.get("case_number") or "") == case_number]
+            by_id = [r for r in matches if str(r.get("case_id") or "") == case_id]
+        else:
+            by_number = _rows(
+                table.select("case_id, case_number")
+                .eq("case_number", case_number)
+            )
+            by_id = _rows(
+                table.select("case_id, case_number")
+                .eq("case_id", case_id)
+            )
     except Exception as exc:
         raise IntegrationError(
             503,

@@ -33,6 +33,27 @@ RFI_LIST_COLUMNS = (
     "rfi_status, rfi_message, missing_documents, created_at, updated_at"
 )
 
+REVIEW_TASK_COLUMNS = (
+    "task_id, case_id, doc_id, page_number, task_type, task_status, "
+    "block_id, original_text, corrected_text, confidence, is_critical, "
+    "bounding_box, rescan_reason, file_reference, created_by, resolved_by, "
+    "resolved_at, created_at"
+)
+
+RFI_MISSING_DOC_COLUMNS = (
+    "item_id, rfi_id, case_id, requirement_id, document_name, "
+    "requirement_type, reason, fulfilment_status, uploaded_doc_id, "
+    "uploaded_by, created_at, updated_at"
+)
+
+AUDIT_LOG_COLUMNS = "audit_id, actor_id, case_id, doc_id, action, created_at"
+
+TABLE_DEFAULT_COLUMNS = {
+    "document_review_tasks": REVIEW_TASK_COLUMNS,
+    "rfi_missing_doc_responses": RFI_MISSING_DOC_COLUMNS,
+    "uploader_audit_logs": AUDIT_LOG_COLUMNS,
+}
+
 
 class CanonicalPersistenceError(RuntimeError):
     """Raised when the canonical Supabase schema/table or connection is unavailable.
@@ -98,8 +119,9 @@ def _table_select(
     desc: bool = True,
 ) -> list[dict[str, Any]]:
     filters = {k: v for k, v in (filters or {}).items() if v is not None}
+    columns = TABLE_DEFAULT_COLUMNS.get(table_name, "*")
     try:
-        q = sb.table(table_name).select("*")
+        q = sb.table(table_name).select(columns)
         for k, v in filters.items():
             q = q.eq(k, v)
         if order_col and hasattr(q, "order"):
@@ -388,7 +410,7 @@ def list_review_tasks_for_cases(
     if not clean:
         return {}
     try:
-        q = sb.table("document_review_tasks").select("*").in_("case_id", clean)
+        q = sb.table("document_review_tasks").select(REVIEW_TASK_COLUMNS).in_("case_id", clean)
         if doc_id:
             q = q.eq("doc_id", str(doc_id))
         if task_type:
@@ -586,7 +608,7 @@ def list_rfi_missing_doc_items_for_cases(
     if not clean:
         return {}
     try:
-        q = sb.table("rfi_missing_doc_responses").select("*").in_("case_id", clean)
+        q = sb.table("rfi_missing_doc_responses").select(RFI_MISSING_DOC_COLUMNS).in_("case_id", clean)
         if hasattr(q, "order"):
             q = q.order("created_at", desc=False)
         rows = _rows(q)

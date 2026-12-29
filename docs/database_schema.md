@@ -69,7 +69,8 @@ erDiagram
 - **`public.v_package_matching_summary`** (`security_invoker = true`): Exposes `stored_missing_count`, `mandatory_missing_count`, `optional_missing_count`, and `total_req_rows` per case to prevent missing-count drift confusion.
 - **RLS & grants:** Enabled on all in-scope `public` and `pii_shield_internal` tables; `PUBLIC`, `anon`, and `authenticated` revoked on backend tables (granted to `service_role`). `investigation_review_queue` allows `SELECT` to `authenticated`.
 - **Hardened triggers:** `public.set_updated_at()`, `public.purge_raw_pii_on_redaction()`, and `public.purge_master_case_pii()` all run with `SET search_path = ''`.
-- **Migration tracking:** `supabase_migrations.schema_migrations` includes Sprint 3 (`20261212135033`–`20261213152347`) and Sprint 4 (`20261226000001`–`20261229000001`).
+- **Migration tracking:** `supabase_migrations.schema_migrations` includes Sprint 3 (`20261212135033`–`20261213152347`) and Sprint 4 (`20261226000001`–`20261229000002`).
+- **Constraints & retention:** `rfi_records` enforces valid status enums via `chk_rfi_records_rfi_status` and `chk_rfi_records_match_status`; `pg_cron` (`pg_catalog`) runs `sprint4_daily_retention_cleanup` daily at `03:00 UTC` to purge expired/revoked refresh tokens (>7d) and completed/cancelled processing jobs (>30d).
 - **Removed / retired:**
   - Dropped: `claim_documents.fhir_bundle_json`, `claim_documents.document_status`, and 9 redundant/unused/`_like` indexes.
   - Legacy `sprint-2` project (`rjbllgqudwznitugytdt`): consolidated and paused as a rollback backup.
