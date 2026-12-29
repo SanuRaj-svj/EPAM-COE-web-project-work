@@ -761,10 +761,12 @@ def run_supabase_batch_pipeline(supabase_client, case_numbers=None, force_reproc
                                         
         bundle = _json_safe(_build_case_bundle(case_number, documents, failed_docs))
         next_stage = _next_pipeline_stage(bundle)
+        existing = supabase.table("claims_cases").select("case_audit_summary").eq("case_id", case_uuid).execute().data
+        previous = (existing[0].get("case_audit_summary") if existing else None) or {}
         case_update = {
             "master_ocr_bundle_json": bundle,
             "is_master_pii_purged": False,
-            "case_audit_summary": bundle["case_audit_summary"],
+            "case_audit_summary": {**previous, **bundle["case_audit_summary"]},
         }
         if next_stage:
             case_update["pipeline_stage"] = next_stage

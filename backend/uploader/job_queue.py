@@ -129,7 +129,6 @@ def _run_document_ocr_job(job: ProcessingJob, sb) -> None:
         raise ValueError(f"Case {case_id} not found")
     case_number = str(case_row.get("case_number") or "")
 
-    repo.safe_update_document(sb, doc_id, {"document_status": DOC_PROCESSING_OCR})
     out = process_single_document_by_id(sb, case_id, case_number, doc_id, force=True)
     ocr_doc = out.get("doc") or {}
     doc_row = repo.get_document(sb, doc_id) or {}
@@ -173,7 +172,6 @@ def _run_page_reprocess_job(job: ProcessingJob, sb) -> None:
     case_number = str(case_row.get("case_number") or "")
 
     replacement_bytes = sb.storage.from_(RAW_BUCKET).download(staged_key)
-    repo.safe_update_document(sb, doc_id, {"document_status": DOC_REPROCESSING})
 
     out = reprocess_single_page_by_id(
         sb,
@@ -298,9 +296,6 @@ def _run_case_extraction_job(job: ProcessingJob, sb) -> None:
 
     refreshed = repo.get_case(sb, case_id=case_id) or {}
     if str(refreshed.get("pipeline_stage") or "").upper() == PIPELINE_COMPLETED:
-        for d in repo.list_case_documents(sb, case_id):
-            if str(d.get("processing_status") or "").upper() == DB_DOC_COMPLETED:
-                repo.safe_update_document(sb, str(d["doc_id"]), {"document_status": DOC_COMPLETED})
         _cleanup_after_pii_and_redaction(sb, case_id)
         enqueue_job(
             case_id=case_id,
@@ -374,7 +369,6 @@ def execute_job(job: ProcessingJob, sb=None) -> ProcessingJob:
         if job.doc_id and job.job_type in {JOB_DOCUMENT_OCR, JOB_DOCUMENT_REPLACEMENT, JOB_PAGE_REPROCESS}:
             try:
                 repo.safe_update_document(sb, str(job.doc_id), {
-                    "document_status": DOC_FAILED,
                     "rfi_reason": job.error_message[:300],
                 })
                 recompute_case_status(sb, str(job.case_id))

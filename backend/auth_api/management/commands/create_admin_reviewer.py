@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
 
-from auth_api.repository import create_reviewer, get_reviewer_by_email, normalize_email
+from auth_api.repository import create_reviewer, normalize_email, reviewer_email_exists
 from integration.service import get_primary_client
 
 
@@ -58,7 +58,7 @@ class Command(BaseCommand):
             raise CommandError("Password validation failed: " + "; ".join(exc.messages)) from exc
 
         sb = get_primary_client()
-        if get_reviewer_by_email(sb, email):
+        if reviewer_email_exists(sb, email):
             raise CommandError(f"A reviewer account already exists for {email}.")
 
         created = create_reviewer(

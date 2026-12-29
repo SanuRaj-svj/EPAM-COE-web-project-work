@@ -23,7 +23,7 @@ CASE_SUMMARY_COLUMNS = (
 
 DOC_STATUS_COLUMNS = (
     "doc_id, case_id, file_name, document_type, "
-    "processing_status, document_status"
+    "processing_status"
 )
 
 RFI_STATUS_COLUMNS = "rfi_id, case_id, rfi_status, updated_at, created_at"
@@ -121,6 +121,26 @@ def _table_update(sb, table_name: str, match_filters: dict[str, Any], fields: di
         _raise_canonical_error("update", table_name, exc)
 
 
+def _table_insert_many(sb, table_name: str, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not records:
+        return []
+    try:
+        return _rows(sb.table(table_name).insert(records)) or records
+    except Exception as exc:
+        logger.error("Canonical Supabase insert failed on %s: %s", table_name, type(exc).__name__)
+        _raise_canonical_error("insert", table_name, exc)
+
+
+def _table_update_in(sb, table_name: str, id_field: str, ids: list[str], fields: dict[str, Any]) -> list[dict[str, Any]]:
+    if not ids:
+        return []
+    try:
+        return _rows(sb.table(table_name).update(fields).in_(id_field, ids))
+    except Exception as exc:
+        logger.error("Canonical Supabase update failed on %s: %s", table_name, type(exc).__name__)
+        _raise_canonical_error("update", table_name, exc)
+
+
 def delete_storage_objects(sb, bucket: str, paths: list[str | None]) -> None:
     """Best-effort cleanup of temporary files in private storage."""
     clean = [p for p in dict.fromkeys(paths) if isinstance(p, str) and p.strip()]
@@ -138,12 +158,27 @@ def delete_storage_objects(sb, bucket: str, paths: list[str | None]) -> None:
 # Existing canonical tables: claims_cases, claim_documents, rfi_records
 # ---------------------------------------------------------------------------
 
+CASE_DETAIL_COLUMNS = (
+    "case_id,case_number,package_code,primary_diagnosis,requested_procedure,missing_mandatory_docs,"
+    "admissibility_score,case_status,patient_pseudo_id,patient_gender,hospital_reg_no,doctor_reg_no,"
+    "admission_date,discharge_date,claimed_amount,fraud_risk_score,fraud_flags,created_at,updated_at,"
+    "pipeline_stage,total_documents,case_audit_summary,is_master_pii_purged,uploaded_by_reviewer_id,"
+    "policy_document_id,policy_start_date,preauthorization_number,pre_existing_conditions"
+)
+DOC_DETAIL_COLUMNS = (
+    "doc_id,case_id,file_name,document_type,raw_storage_path,preview_storage_paths,processing_status,"
+    "avg_ocr_confidence,low_conf_line_count,is_confidence_acceptable,rfi_reason,raw_ocr_json,"
+    "redacted_ocr_json,is_raw_pii_purged,uploaded_at,ocr_completed_at,pii_completed_at,"
+    "fhir_completed_at,source_size_bytes,audit_summary,uploaded_by_reviewer_id,active_processed_storage_path"
+)
+
+
 def get_case(sb, *, case_id: str | None = None, case_number: str | None = None) -> dict[str, Any] | None:
     if case_id:
-        rows = _rows(sb.table("claims_cases").select("*").eq("case_id", str(case_id)))
+        rows = _rows(sb.table("claims_cases").select(CASE_DETAIL_COLUMNS).eq("case_id", str(case_id)))
         return rows[0] if rows else None
     if case_number:
-        rows = _rows(sb.table("claims_cases").select("*").eq("case_number", str(case_number).strip()))
+        rows = _rows(sb.table("claims_cases").select(CASE_DETAIL_COLUMNS).eq("case_number", str(case_number).strip()))
         return rows[0] if rows else None
     return None
 
@@ -284,7 +319,7 @@ def list_documents_for_cases(
 
 
 def get_document(sb, doc_id: str) -> dict[str, Any] | None:
-    rows = _rows(sb.table("claim_documents").select("*").eq("doc_id", str(doc_id)))
+    rows = _rows(sb.table("claim_documents").select(DOC_DETAIL_COLUMNS).eq("doc_id", str(doc_id)))
     return rows[0] if rows else None
 
 
@@ -403,6 +438,10 @@ def sync_review_tasks_from_ocr(
     existing = list_review_tasks(sb, case_id=case_id, doc_id=doc_id)
     created_or_updated: list[dict[str, Any]] = []
     files_to_cleanup: list[str] = []
+    new_rescans: list[dict[str, Any]] = []
+    new_texts: list[dict[str, Any]] = []
+    superseded_ids: list[str] = []
+    resolved_ids: list[str] = []
 
     for pg in (ocr_doc or {}).get("pages", []):
         pno = int(pg.get("page_number", 0))
@@ -427,43 +466,27 @@ def sync_review_tasks_from_ocr(
             for old in open_text + (open_rescans if specific_page is not None else []):
                 if old.get("file_reference"):
                     files_to_cleanup.append(old["file_reference"])
-                update_review_task(sb, old["task_id"], {
-                    "task_status": "SUPERSEDED",
-                    "file_reference": None,
-                    "resolved_at": now_iso(),
-                })
+                superseded_ids.append(old["task_id"])
             if specific_page is not None or not open_rescans:
                 reasons = ", ".join(pg.get("rfi_reasons") or ["IMAGE_QUALITY_FAIL"])
-                task = _table_insert(
-                    sb,
-                    "document_review_tasks",
-                    {
-                        "task_id": str(uuid.uuid4()),
-                        "case_id": str(case_id),
-                        "doc_id": str(doc_id),
-                        "page_number": pno,
-                        "task_type": "PAGE_RESCAN",
-                        "task_status": "OPEN",
-                        "rescan_reason": f"Page {pno} could not be processed reliably ({reasons}). Please upload a clearer image of page {pno}.",
-                        "file_reference": pg.get("preprocessed_image_path"),
-                        "created_by": str(created_by) if created_by else None,
-                    },
-                    id_field="task_id",
-                )
-                created_or_updated.append(task)
+                new_rescans.append({
+                    "task_id": str(uuid.uuid4()),
+                    "case_id": str(case_id),
+                    "doc_id": str(doc_id),
+                    "page_number": pno,
+                    "task_type": "PAGE_RESCAN",
+                    "task_status": "OPEN",
+                    "rescan_reason": f"Page {pno} could not be processed reliably ({reasons}). Please upload a clearer image of page {pno}.",
+                    "file_reference": pg.get("preprocessed_image_path"),
+                    "created_by": str(created_by) if created_by else None,
+                })
             continue
 
         # Page quality passed -> resolve any open PAGE_RESCAN tasks and clean up temp preview
         for old_rescan in open_rescans:
             if old_rescan.get("file_reference"):
                 files_to_cleanup.append(old_rescan["file_reference"])
-            updated = update_review_task(sb, old_rescan["task_id"], {
-                "task_status": "RESOLVED",
-                "file_reference": None,
-                "resolved_by": str(resolved_by) if resolved_by else None,
-                "resolved_at": now_iso(),
-            })
-            created_or_updated.extend(updated)
+            resolved_ids.append(old_rescan["task_id"])
 
         # Create TEXT_CORRECTION tasks ONLY for uncertain blocks requiring uploader action
         open_by_block = {int(t.get("block_id")): t for t in open_text if t.get("block_id") is not None}
@@ -477,38 +500,42 @@ def sync_review_tasks_from_ocr(
                 bid = int(b["block_id"])
                 seen_blocks.add(bid)
                 if bid not in open_by_block:
-                    task = _table_insert(
-                        sb,
-                        "document_review_tasks",
-                        {
-                            "task_id": str(uuid.uuid4()),
-                            "case_id": str(case_id),
-                            "doc_id": str(doc_id),
-                            "page_number": pno,
-                            "task_type": "TEXT_CORRECTION",
-                            "task_status": "OPEN",
-                            "block_id": bid,
-                            "original_text": str(b.get("raw_text") or ""),
-                            "confidence": b.get("calibrated_confidence") if b.get("calibrated_confidence") is not None else b.get("raw_confidence"),
-                            "is_critical": bool(b.get("is_critical_field")),
-                            "bounding_box": b.get("bounding_box") or [],
-                            "file_reference": b.get("cropped_snippet_path"),
-                            "created_by": str(created_by) if created_by else None,
-                        },
-                        id_field="task_id",
-                    )
-                    created_or_updated.append(task)
+                    new_texts.append({
+                        "task_id": str(uuid.uuid4()),
+                        "case_id": str(case_id),
+                        "doc_id": str(doc_id),
+                        "page_number": pno,
+                        "task_type": "TEXT_CORRECTION",
+                        "task_status": "OPEN",
+                        "block_id": bid,
+                        "original_text": str(b.get("raw_text") or ""),
+                        "confidence": b.get("calibrated_confidence") if b.get("calibrated_confidence") is not None else b.get("raw_confidence"),
+                        "is_critical": bool(b.get("is_critical_field")),
+                        "bounding_box": b.get("bounding_box") or [],
+                        "file_reference": b.get("cropped_snippet_path"),
+                        "created_by": str(created_by) if created_by else None,
+                    })
 
         # Supersede stale open text tasks on this page if block no longer exists
         for bid, old_t in open_by_block.items():
             if bid not in seen_blocks:
                 if old_t.get("file_reference"):
                     files_to_cleanup.append(old_t["file_reference"])
-                update_review_task(sb, old_t["task_id"], {
-                    "task_status": "SUPERSEDED",
-                    "file_reference": None,
-                    "resolved_at": now_iso(),
-                })
+                superseded_ids.append(old_t["task_id"])
+
+    _table_update_in(sb, "document_review_tasks", "task_id", superseded_ids, {
+        "task_status": "SUPERSEDED",
+        "file_reference": None,
+        "resolved_at": now_iso(),
+    })
+    created_or_updated.extend(_table_update_in(sb, "document_review_tasks", "task_id", resolved_ids, {
+        "task_status": "RESOLVED",
+        "file_reference": None,
+        "resolved_by": str(resolved_by) if resolved_by else None,
+        "resolved_at": now_iso(),
+    }))
+    for batch in (new_rescans, new_texts):
+        created_or_updated.extend(_table_insert_many(sb, "document_review_tasks", batch))
 
     if files_to_cleanup:
         delete_storage_objects(sb, "processed-previews", files_to_cleanup)
@@ -621,11 +648,15 @@ def sync_rfi_missing_doc_items(
 
     desired_keys = {(d["document_name"], d["requirement_type"]) for d in desired}
 
-    for prev in existing_items:
-        key = (prev.get("document_name"), prev.get("requirement_type"))
-        if key not in desired_keys and prev.get("fulfilment_status") in {"PENDING", "UPLOADED", "PROCESSING", "STILL_MISSING"}:
-            update_rfi_missing_doc_item(sb, prev["item_id"], {"fulfilment_status": "VERIFIED"})
+    verified_ids = [
+        prev["item_id"] for prev in existing_items
+        if (prev.get("document_name"), prev.get("requirement_type")) not in desired_keys
+        and prev.get("fulfilment_status") in {"PENDING", "UPLOADED", "PROCESSING", "STILL_MISSING"}
+    ]
+    _table_update_in(sb, "rfi_missing_doc_responses", "item_id", verified_ids,
+                     {"fulfilment_status": "VERIFIED", "updated_at": now_iso()})
 
+    new_items: list[dict[str, Any]] = []
     for d in desired:
         key = (d["document_name"], d["requirement_type"])
         prev = by_key.get(key)
@@ -642,10 +673,7 @@ def sync_rfi_missing_doc_items(
                 "fulfilment_status": new_status,
             })
         else:
-            _table_insert(
-                sb,
-                "rfi_missing_doc_responses",
-                {
+            new_items.append({
                     "item_id": str(uuid.uuid4()),
                     "rfi_id": rfi_id,
                     "case_id": case_id,
@@ -654,9 +682,8 @@ def sync_rfi_missing_doc_items(
                     "requirement_type": d["requirement_type"],
                     "reason": d["reason"],
                     "fulfilment_status": "PENDING",
-                },
-                id_field="item_id",
-            )
+                })
+    _table_insert_many(sb, "rfi_missing_doc_responses", new_items)
     return list_rfi_missing_doc_items(sb, case_id=case_id)
 
 

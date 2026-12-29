@@ -3,6 +3,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+INVITATION_FIELDS = "invitation_id, official_email, token_hash, organization_name, department, role, status, invited_by, expires_at, accepted_at, accepted_reviewer_id, revoked_at, created_at, updated_at"
+REFRESH_TOKEN_FIELDS = "token_id, reviewer_id, token_hash, family_id, expires_at, revoked_at, replaced_by_token_id, created_at"
+
 SAFE_REVIEWER_FIELDS = (
     "reviewer_id, official_email, full_name, contact_number, "
     "organization_name, department, employee_id, role, account_status, "
@@ -95,6 +98,11 @@ def sanitize_invitation_row(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def reviewer_email_exists(sb, email: str) -> bool:
+    q = sb.table("reviewers").select("reviewer_id")
+    return bool(q.eq("official_email", normalize_email(email)).execute().data)
+
+
 def get_reviewer_by_email(sb, email: str) -> dict[str, Any] | None:
     rows = (
         sb.table("reviewers")
@@ -110,7 +118,7 @@ def get_reviewer_by_email(sb, email: str) -> dict[str, Any] | None:
 def get_reviewer_by_id(sb, reviewer_id: str) -> dict[str, Any] | None:
     rows = (
         sb.table("reviewers")
-        .select("*")
+        .select(SAFE_REVIEWER_FIELDS)
         .eq("reviewer_id", str(reviewer_id))
         .execute()
         .data
@@ -159,7 +167,7 @@ def update_reviewer(sb, reviewer_id: str, fields: dict[str, Any]) -> dict[str, A
 def get_invitation_by_token_hash(sb, token_hash: str) -> dict[str, Any] | None:
     rows = (
         sb.table("reviewer_invitations")
-        .select("*")
+        .select(INVITATION_FIELDS)
         .eq("token_hash", token_hash)
         .execute()
         .data
@@ -195,7 +203,7 @@ def list_invitations(sb) -> list[dict[str, Any]]:
 def find_pending_invitations_for_email(sb, official_email: str) -> list[dict[str, Any]]:
     rows = (
         sb.table("reviewer_invitations")
-        .select("*")
+        .select(INVITATION_FIELDS)
         .eq("official_email", normalize_email(official_email))
         .eq("status", "PENDING")
         .execute()
@@ -268,7 +276,7 @@ def store_refresh_token(sb, payload: dict[str, Any]) -> dict[str, Any]:
 def get_refresh_token_by_hash(sb, token_hash: str) -> dict[str, Any] | None:
     rows = (
         sb.table("reviewer_refresh_tokens")
-        .select("*")
+        .select(REFRESH_TOKEN_FIELDS)
         .eq("token_hash", token_hash)
         .execute()
         .data

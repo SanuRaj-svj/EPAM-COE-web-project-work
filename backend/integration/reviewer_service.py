@@ -24,18 +24,6 @@ REVIEWER_STATUS_PROCESSING = "PROCESSING"
 REVIEWER_STATUS_READY = "READY_FOR_REVIEW"
 REVIEWER_STATUS_FAILED = "PROCESSING_FAILED"
 
-_IN_PROGRESS_DOC_STATUSES = {
-    "UPLOADED",
-    "QUEUED",
-    "PROCESSING_OCR",
-    "ACTION_REQUIRED",
-    "RFI_RESCAN_REQUIRED",
-    "WAITING_FOR_REPLACEMENT",
-    "REPROCESSING",
-    "FAILED",
-}
-
-
 REVIEWER_DECISION_CHOICES = {
     "RECOMMEND_APPROVAL": "Recommend Approval",
     "RECOMMEND_REJECTION": "Recommend Rejection",
@@ -489,7 +477,6 @@ def _evaluate_health(
             d
             for d in docs
             if str(d.get("processing_status") or "").upper() == "FAILED"
-            or str(d.get("document_status") or "").upper() == "FAILED"
         ),
         None,
     )
@@ -503,7 +490,6 @@ def _evaluate_health(
 
     docs_ready = bool(docs) and all(
         str(d.get("processing_status") or "").upper() == "COMPLETED"
-        and str(d.get("document_status") or "").upper() not in _IN_PROGRESS_DOC_STATUSES
         for d in docs
     )
 
@@ -523,13 +509,10 @@ def _evaluate_health(
     if not pipeline_done and not is_failed:
         if pipeline_stage == "RFI_RESCAN_REQUIRED" or any(
             str(d.get("processing_status") or "").upper() == "RFI_BLURRY_SCAN"
-            or str(d.get("document_status") or "").upper() == "RFI_RESCAN_REQUIRED"
             for d in docs
         ):
             pending_reason = "Waiting for coordinator page replacement / clearer scan before downstream matching."
-        elif pipeline_stage == "PENDING_HUMAN_REVIEW" or any(
-            str(d.get("document_status") or "").upper() == "ACTION_REQUIRED" for d in docs
-        ):
+        elif pipeline_stage == "PENDING_HUMAN_REVIEW":
             pending_reason = "Waiting for coordinator OCR text verification before downstream matching."
         else:
             pending_reason = (
@@ -724,6 +707,9 @@ def _resolve_team2_and_team4(
         return None, None, f"Evaluation pending: {type(exc).__name__}"
 
 
+REVIEW_CASE_COLUMNS = "case_id,case_number,package_code,primary_diagnosis,requested_procedure,missing_mandatory_docs,admissibility_score,case_status,patient_pseudo_id,patient_gender,hospital_reg_no,doctor_reg_no,admission_date,discharge_date,claimed_amount,fraud_risk_score,fraud_flags,created_at,updated_at,pipeline_stage,total_documents,case_audit_summary,is_master_pii_purged,master_fhir_bundle_json,uploaded_by_reviewer_id,policy_document_id,policy_start_date,preauthorization_number,pre_existing_conditions"
+
+
 def evaluate_and_persist_reviewer_results(
     sb,
     case_id: str,
@@ -733,7 +719,7 @@ def evaluate_and_persist_reviewer_results(
     """Persist Team 1/2/4 evaluation on claims_cases once case processing finishes."""
     case_rows = (
         sb.table("claims_cases")
-        .select("*")
+        .select(REVIEW_CASE_COLUMNS)
         .eq("case_id", str(case_id))
         .execute()
         .data
@@ -745,7 +731,7 @@ def evaluate_and_persist_reviewer_results(
 
     docs = (
         sb.table("claim_documents")
-        .select("doc_id, case_id, file_name, document_type, processing_status, document_status, redacted_ocr_json")
+        .select("doc_id, case_id, file_name, document_type, processing_status, redacted_ocr_json")
         .eq("case_id", str(case_id))
         .execute()
         .data
@@ -825,7 +811,7 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
     if case_ids:
         try:
             doc_query = sb.table("claim_documents").select(
-                "doc_id, case_id, file_name, processing_status, document_status"
+                "doc_id, case_id, file_name, processing_status"
             )
             if hasattr(doc_query, "in_"):
                 doc_query = doc_query.in_("case_id", case_ids)
@@ -936,7 +922,7 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
                         c = {**c, "master_fhir_bundle_json": fhir_rows[0].get("master_fhir_bundle_json")}
                     ocr_rows = (
                         sb.table("claim_documents")
-                        .select("doc_id, case_id, file_name, processing_status, document_status, redacted_ocr_json")
+                        .select("doc_id, case_id, file_name, processing_status, redacted_ocr_json")
                         .eq("case_id", cid)
                         .execute()
                         .data
@@ -995,7 +981,7 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
 def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
     case_rows = (
         sb.table("claims_cases")
-        .select("*")
+        .select(REVIEW_CASE_COLUMNS)
         .eq("case_id", str(case_id))
         .execute()
         .data
@@ -1009,7 +995,7 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
         sb.table("claim_documents")
         .select(
             "doc_id, case_id, file_name, document_type, processing_status, "
-            "document_status, redacted_ocr_json, extracted_clinical_facts, uploaded_at, audit_summary, rfi_reason"
+            "redacted_ocr_json, extracted_clinical_facts, uploaded_at, audit_summary, rfi_reason"
         )
         .eq("case_id", str(case_id))
         .order("uploaded_at", desc=False)
@@ -1030,6 +1016,10 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
 
     team1_clauses, policy_meta = _load_team1_clauses(case_row)
     jobs = _load_jobs_by_case([str(case_id)]).get(str(case_id), [])
+    from uploader.services import compute_document_status
+    from uploader import repository as uploader_repo
+    review_tasks = uploader_repo.list_review_tasks(sb, case_id=str(case_id))
+    active_jobs = [j.to_dict() for j in jobs]
     health = _evaluate_health(case_row, docs, jobs)
 
     team2_output: dict[str, Any] | None = None
@@ -1149,7 +1139,7 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
                 if isinstance(d.get("audit_summary"), dict)
                 else None,
                 "processing_status": d.get("processing_status"),
-                "document_status": d.get("document_status"),
+                "document_status": compute_document_status(sb, d, doc_tasks=[t for t in review_tasks if str(t.get("doc_id")) == str(d.get("doc_id"))], active_jobs=active_jobs),
                 "uploaded_at": d.get("uploaded_at"),
             }
             for d in docs
@@ -1190,7 +1180,7 @@ def record_reviewer_decision(
 
     rows = (
         sb.table("claims_cases")
-        .select("*")
+        .select("case_id, case_audit_summary")
         .eq("case_id", str(case_id))
         .execute()
         .data
