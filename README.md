@@ -53,7 +53,6 @@ Set these variables in `.env`:
 - `GEMINI_MODEL`: model name for extraction; defaults to `gemini-3.8-flash` and can be changed without editing the code.
 - `DJANGO_SECRET_KEY`: a long random Django secret.
 - `RFI_API_KEY`: a separate random token sent in the `X-API-Key` request header.
-- `TEAM2_SUPABASE_URL` and `TEAM2_SUPABASE_SERVICE_KEY`: set both only when Team 2's `package_matching_records` table is in a separate Supabase project; leave both blank when it shares the primary project.
 - `OCR_DEVICE`: defaults to `cpu`. Set to `gpu:0` only after installing a PaddlePaddle GPU build that matches the NVIDIA driver and CUDA runtime.
 - `POPPLER_PATH`: optional Windows path to Poppler's `Library\bin` folder when it is not already on `PATH`.
 - `INVESTIGATION_REVIEW_CSV`: optional CSV path used only by Team 1's investigation-review import utility.
@@ -81,7 +80,7 @@ For a brand-new Supabase project, apply every migration in `supabase/migrations/
 
 The source and preview buckets are named `raw-medical-docs` and `processed-previews`. The privacy migration sets both to private, removes the broad storage policy from the original schema, enables row-level security on medical tables, and revokes direct `anon` and `authenticated` access. The Django backend connects with the service key and remains able to process the tables.
 
-If Team 2 uses a different Supabase project, run `database/team2_package_matching_records_schema.sql` in that project's SQL Editor. Set both Team 2 environment variables in `.env`. If Team 2 shares the primary project, the ordered primary migrations create its table and no separate Team 2 SQL step is needed.
+Team 2's `package_matching_records`, `case_requirements`, and `investigation_review_queue` tables are consolidated into the primary `AI_Prior_Authorization` Supabase project (created by the ordered migrations in `supabase/migrations/`). Legacy `TEAM2_SUPABASE_URL` / `TEAM2_SUPABASE_SERVICE_KEY` variables are deprecated and ignored.
 
 The Team 1 catalogue is bundled at `sprint-2-team1/data/final/nha_packages.sqlite3`. Team 2 loads it locally in read-only mode. The supplied catalogue currently contains no mandatory rows in `package_documents` or `package_investigations`; package-specific completeness must therefore remain conservative until Team 1 imports validated requirements from authoritative sources.
 

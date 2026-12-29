@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from copy import deepcopy
@@ -34,6 +35,9 @@ from services.team2_adapter import UnsupportedTeam2Result, adapt_team2_output
 from services.supabase_repository import save_rfi_record
 
 
+logger = logging.getLogger(__name__)
+
+
 class IntegrationError(Exception):
     def __init__(self, status_code: int, status: str, message: str, details: Any = None):
         super().__init__(message)
@@ -57,16 +61,22 @@ def get_primary_client():
 
 
 def get_team2_client(primary):
-    url = os.getenv("TEAM2_SUPABASE_URL")
-    key = os.getenv("TEAM2_SUPABASE_SERVICE_KEY") or os.getenv("TEAM2_SUPABASE_SERVICE_ROLE_KEY")
-    if not url and not key:
+    """Return the primary AI_Prior_Authorization client.
 
-
-        return primary
-    if not url or not key:
-        raise RuntimeError("Set both TEAM2_SUPABASE_URL and TEAM2_SUPABASE_SERVICE_KEY, or neither.")
-    from supabase import create_client
-    return create_client(url, key)
+    The legacy separate sprint-2 Supabase project (rjbllgqudwznitugytdt) has been
+    consolidated into AI_Prior_Authorization (vshjpyqzdccdncdrclvf), so Team 2 reads
+    and writes must always use the primary client.
+    """
+    if (
+        os.getenv("TEAM2_SUPABASE_URL")
+        or os.getenv("TEAM2_SUPABASE_SERVICE_KEY")
+        or os.getenv("TEAM2_SUPABASE_SERVICE_ROLE_KEY")
+    ):
+        logger.warning(
+            "TEAM2_SUPABASE_* environment variables are deprecated and ignored; "
+            "using primary SUPABASE_URL client."
+        )
+    return primary
 
 
 def _rows(query):

@@ -164,7 +164,6 @@ Inspect `.env.example` and replace placeholders with your **authorized** project
 | :--- | :--- |
 | `DATABASE_URL` | Optional PostgreSQL DSN. Leave blank in local dev to use local SQLite (`backend_runtime.sqlite3`). |
 | `DATABASE_CONN_MAX_AGE` | Default `0`. |
-| `TEAM2_SUPABASE_URL` & `TEAM2_SUPABASE_SERVICE_KEY` | Optional if Team 2 uses a separate Supabase project; leave blank to share the primary Supabase client. |
 | `GEMINI_MODEL` | Default `gemini-3.5-flash-lite` (`.env.example`). |
 | `OCR_DEVICE` / `OCR_LANG` / `OCR_TMP_DIR` | Defaults: `cpu`, `en`, system temp dir. |
 | `POPPLER_PATH` | Full Windows path to Poppler `bin` folder (e.g., `C:\poppler\Library\bin`) if not on `PATH`. |
