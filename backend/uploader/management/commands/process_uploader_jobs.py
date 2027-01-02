@@ -1,6 +1,6 @@
 import time
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from uploader.job_queue import cleanup_old_completed_jobs, process_pending_jobs
 
@@ -9,6 +9,8 @@ class Command(BaseCommand):
     help = "Process durable uploader OCR, page-reprocess, PII, extraction, and RFI jobs, and purge old completed jobs."
 
     def add_arguments(self, parser):
+        parser.add_argument("--check-readiness", action="store_true",
+                            help="Check local PII NER model availability without running jobs.")
         parser.add_argument("--limit", type=int, default=20)
         parser.add_argument("--case-id", type=str, default=None)
         parser.add_argument("--retry-failed", action="store_true")
@@ -17,6 +19,19 @@ class Command(BaseCommand):
         parser.add_argument("--interval", type=float, default=5.0, help="Polling interval in seconds when --watch is set.")
 
     def handle(self, *args, **options):
+        try:
+            from squad2_pii.ner_layer import status
+            available = status().get("available")
+        except (ImportError, OSError):
+            available = False
+        if not available:
+            message = "PII NER unavailable. Check spaCy and the configured model; keep pages on hold."
+            if options["check_readiness"]:
+                raise CommandError(message)
+            self.stderr.write(self.style.WARNING(message))
+        if options["check_readiness"]:
+            self.stdout.write("PII NER available. OCR, database and storage are separate checks.")
+            return
         limit = max(1, options["limit"])
         case_id = options["case_id"]
         retry_failed = bool(options["retry_failed"])

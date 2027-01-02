@@ -186,6 +186,7 @@ export default function ReviewerDashboard() {
                       </td>
                       <td>
                         <StatusBadge status={c.case_status || c.pipeline_stage} />
+                        {c.evaluation_note && <p className="mt-1 text-xs">{c.evaluation_note}</p>}
                       </td>
                       <td>
                         <Link

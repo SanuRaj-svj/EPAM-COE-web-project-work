@@ -1,7 +1,7 @@
 import { AlertCircle, ExternalLink, FileText, Quote } from 'lucide-react'
 import { EvidenceEmptyState } from './EvidenceStates'
 
-export default function EvidenceCitations({ fact }) {
+export default function EvidenceCitations({ fact, onPreview }) {
   if (!fact) {
     return (
       <div className="ec-panel">
@@ -85,6 +85,13 @@ export default function EvidenceCitations({ fact }) {
                   </span>
                 </div>
 
+                {citation.navigable && onPreview && (
+                  <button type="button" className="ec-citation-link" onClick={() => onPreview(citation.citation_id)}>
+                    Show page here
+                  </button>
+                )}
+                {citation.verified !== true && <p role="status">Source verification required</p>}
+                {[...citation.issues, ...citation.warnings].map((note, i) => <p key={i}>{note}</p>)}
                 {citation.quote ? (
                   <blockquote className="ec-quote-box">
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-900 mr-1.5">

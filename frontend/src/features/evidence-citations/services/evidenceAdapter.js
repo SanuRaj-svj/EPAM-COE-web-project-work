@@ -428,12 +428,20 @@ function normalizeCitation(rawCit, factKey, citIdx, docById, caseNumber, caseId,
   }
 
   const rawRegions = Array.isArray(rawCit?.regions) ? rawCit.regions : []
-  const regions = rawRegions
+  let regions = rawRegions
     .map((reg, idx) =>
       normalizeRegion(reg, idx, citationId, documentId, pageNumber, coordInfo, matchedPage),
     )
     .filter(Boolean)
 
+  const verified = typeof rawCit.verified === 'boolean' ? rawCit.verified : null
+  const quoteMatch = isNonEmptyString(rawCit.quote_match) ? rawCit.quote_match : null
+  const notes = (items) => Array.isArray(items) ? items.filter(isNonEmptyString) : []
+  const issues = notes(rawCit.issues)
+  const warnings = notes(rawCit.warnings)
+  const invalidId = rawRegions.some((reg) => reg?.evidence_id &&
+    (reg.block_id == null || reg.evidence_id !== `${documentId}:p${pageNumber}:b${reg.block_id}`))
+  const unverified = mode !== 'mock' && (verified !== true || quoteMatch !== 'exact' || issues.length > 0)
   let disabledReason = null
   if (!documentId || !matchedDoc) {
     disabledReason = 'Referenced document is not available in this case.'
@@ -456,7 +464,13 @@ function normalizeCitation(rawCit, factKey, citIdx, docById, caseNumber, caseId,
     highlightError = 'Source highlight geometry is invalid or missing page dimensions.'
   }
 
+  if (invalidId || unverified) {
+    regions = []
+    highlightError = invalidId ? 'Source block identity mismatch. Highlight withheld.' :
+      highlightError || 'Quote not verified exactly. Check the masked page manually.'
+  }
   return {
+    verified, quote_match: quoteMatch, issues, warnings,
     citation_id: citationId,
     document_id: documentId,
     file_name: fileName,
@@ -474,7 +488,7 @@ function normalizeCitation(rawCit, factKey, citIdx, docById, caseNumber, caseId,
   }
 }
 
-export function adaptEvidencePayload(rawPayload, { authoritativeCaseNumber, mode = 'api' } = {}) {
+export function adaptEvidencePayload(rawPayload, { authoritativeCaseNumber, caseId: requestedId, evaluationId, mode = 'api' } = {}) {
   if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
     throw new Error('Evidence payload is empty or invalid.')
   }
@@ -503,6 +517,10 @@ export function adaptEvidencePayload(rawPayload, { authoritativeCaseNumber, mode
       ? rawPayload.case_id
       : null
 
+  if ((authoritativeCaseNumber && rawPayload.case_number != null && rawPayload.case_number !== caseNumber) ||
+      (requestedId && requestedId !== caseId) || (evaluationId && evaluationId !== rawPayload.evaluation_id)) {
+    throw new Error('Evidence does not match the selected case or evaluation. Refresh the case.')
+  }
   const hospital = isNonEmptyString(rawPayload.hospital) ? rawPayload.hospital.trim() : null
 
   const coordInfo = validateCoordinateSystem(rawPayload.coordinate_system)
@@ -586,6 +604,8 @@ export function adaptEvidencePayload(rawPayload, { authoritativeCaseNumber, mode
   }
 
   return {
+    case_id: caseId,
+    evaluation_id: rawPayload.evaluation_id || null,
     schema_version: schemaVersion || '1.0',
     case_number: caseNumber,
     hospital,

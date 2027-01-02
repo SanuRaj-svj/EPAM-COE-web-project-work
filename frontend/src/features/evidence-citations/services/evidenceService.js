@@ -10,13 +10,9 @@ const MOCK_FIXTURES = {
 }
 
 export function getEvidenceDataMode() {
-  const raw = String(import.meta.env?.VITE_EVIDENCE_DATA_MODE || 'mock')
-    .trim()
-    .toLowerCase()
-  if (raw === 'api' || raw === 'supabase') {
-    return raw
-  }
-  return 'mock'
+  // One demo switch for the dashboard and viewer. Live data always goes through Django.
+  return import.meta.env?.DEV && String(import.meta.env?.VITE_REVIEWER_SAMPLE_MODE).toLowerCase() === 'true'
+    ? 'mock' : 'api'
 }
 
 export async function getAvailableEvidenceCases() {
@@ -31,43 +27,7 @@ export async function getAvailableEvidenceCases() {
   return []
 }
 
-async function fetchFromSupabase(caseNumber) {
-  const supabaseUrl = String(import.meta.env?.VITE_SUPABASE_URL || '').replace(/\/+$/, '')
-  const supabaseAnonKey = String(import.meta.env?.VITE_SUPABASE_ANON_KEY || '').trim()
-
-  if (!supabaseUrl || !supabaseAnonKey) {
-    throw new Error(
-      'Supabase evidence mode is enabled, but VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY is not configured.',
-    )
-  }
-
-  const endpoint = `${supabaseUrl}/rest/v1/policy_match_results?case_number=eq.${encodeURIComponent(caseNumber)}&select=case_number,match_payload&limit=1`
-  const response = await fetch(endpoint, {
-    method: 'GET',
-    headers: {
-      apikey: supabaseAnonKey,
-      Authorization: `Bearer ${supabaseAnonKey}`,
-      Accept: 'application/json',
-    },
-  })
-
-  if (response.status === 401 || response.status === 403) {
-    throw new Error(
-      'Unauthorized read on policy_match_results. Backend-mediated access or reviewer RLS authorization is required.',
-    )
-  }
-  if (!response.ok) {
-    throw new Error(`Unable to retrieve evidence from Supabase (status ${response.status}).`)
-  }
-
-  const rows = await response.json().catch(() => [])
-  if (!Array.isArray(rows) || rows.length === 0) {
-    return null
-  }
-  return rows[0]?.match_payload || null
-}
-
-export async function getEvidenceByCase(caseNumber) {
+export async function getEvidenceByCase(caseNumber, caseId, evaluationId) {
   const cleanCaseNumber = String(caseNumber || '').trim()
   if (!cleanCaseNumber) {
     throw new Error('Case number is required to load evidence.')
@@ -87,23 +47,12 @@ export async function getEvidenceByCase(caseNumber) {
     })
   }
 
-  if (mode === 'api') {
-    const payload = await apiRequest(`/api/cases/${encodeURIComponent(cleanCaseNumber)}/evidence/`)
-    if (!payload) return null
-    return adaptEvidencePayload(payload, {
-      authoritativeCaseNumber: cleanCaseNumber,
-      mode: 'api',
-    })
+  const payload = await apiRequest(`/api/cases/${encodeURIComponent(cleanCaseNumber)}/evidence/`)
+  if (!payload) return null
+  if (!payload.evaluation_id || !payload.case_id || !payload.case_number) {
+    throw new Error('Evidence has not been published. Re-check completeness.')
   }
-
-  if (mode === 'supabase') {
-    const payload = await fetchFromSupabase(cleanCaseNumber)
-    if (!payload) return null
-    return adaptEvidencePayload(payload, {
-      authoritativeCaseNumber: cleanCaseNumber,
-      mode: 'supabase',
-    })
-  }
-
-  throw new Error(`Unsupported evidence data mode: ${mode}`)
+  return adaptEvidencePayload(payload, {
+    authoritativeCaseNumber: cleanCaseNumber, caseId, evaluationId, mode: 'api',
+  })
 }

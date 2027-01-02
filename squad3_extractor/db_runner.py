@@ -102,7 +102,9 @@ def build_bundle(case_number, found_dates, items):
         for row, facts in items:
             for f in facts.get(key, []):
                 k = (f["name"].strip().lower(), f.get("event_date"))
-                e = merged.setdefault(k, {**f, "source_documents": []})
+                e = merged.setdefault(k, {**f, "source_documents": [], "sources": []})
+                e["sources"].append({"file_name": row["file_name"], "document_id": str(row["doc_id"]),
+                                     "quote": f.get("source_text")})
                 if row["file_name"] not in e["source_documents"]:
                     e["source_documents"].append(row["file_name"])
         return list(merged.values())

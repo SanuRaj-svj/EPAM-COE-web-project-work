@@ -269,11 +269,11 @@ def _extract_region_from_block(
 
     block_id = block.get("block_id")
     raw_ev_id = block.get("evidence_id")
-    evidence_id = (
-        str(raw_ev_id).strip()
-        if isinstance(raw_ev_id, str) and raw_ev_id.strip()
-        else f"{doc_id}:p{page_number}:b{block_id if block_id is not None else block_index}"
-    )
+    if isinstance(block_id, bool) or not isinstance(block_id, (str, int)) or not str(block_id).strip():
+        return None
+    evidence_id = f"{doc_id}:p{page_number}:b{block_id}"
+    if raw_ev_id is not None and str(raw_ev_id).strip() != evidence_id:
+        return None
 
     return {
         "evidence_id": evidence_id,
@@ -302,16 +302,38 @@ def _match_blocks_for_quote(
     if not released:
         return []
 
-    exact = [(idx, b) for idx, b in released if _norm_text(b.get("text")) == norm_quote]
-    if len(exact) == 1:
-        return exact
-    if len(exact) > 1:
-        return []
+    # Match only a unique occurrence. Never stitch across a withheld or missing block.
+    matches = []
+    for pos, (idx, block) in enumerate(released):
+        text = _norm_text(block["text"])
+        if norm_quote in text:
+            if text.count(norm_quote) > 1:
+                return []
+            matches.append([(idx, block)])
+        elif norm_quote.startswith(text + " "):
+            for end in range(pos + 1, len(released)):
+                j, following = released[end]
+                if j != idx + end - pos:
+                    break
+                text += " " + _norm_text(following["text"])
+                if text == norm_quote:
+                    matches.append(released[pos:end + 1])
+                    break
+                if not norm_quote.startswith(text + " "):
+                    break
+        if len(matches) > 1:
+            return []
+    return matches[0] if matches else []
 
-    containing = [(idx, b) for idx, b in released if norm_quote in _norm_text(b.get("text"))]
-    if len(containing) == 1:
-        return containing
-    return []
+
+def has_inspectable_sources(payload):
+    facts = payload.get("clinical_facts")
+    return bool(isinstance(facts, list) and facts and all(
+        isinstance(fact, dict) and isinstance(fact.get("citations"), list)
+        and any(isinstance(c, dict) and c.get("verified") is True and c.get("page_url")
+                and c.get("regions") for c in fact["citations"])
+        for fact in facts
+    ))
 
 
 def build_masked_image_url(case_id: str, doc_id: str, page_number: int) -> str:
@@ -347,6 +369,11 @@ def build_policy_match_payload(
 
     source_docs = docs if isinstance(docs, list) else []
     existing_payload_data = copy.deepcopy(existing_payload) if isinstance(existing_payload, dict) else {}
+    # Omitted facts mean an unavailable read; an explicit list is authoritative, even when empty.
+    if isinstance(team2_output.get("clinical_facts"), list):
+        for field in ("clinical_facts", "documents", "policy_verification", "team4_confidence",
+                      "policy_metadata", "hospital", "evaluation_id", "findings", "documents_index"):
+            existing_payload_data.pop(field, None)
     existing_documents = (
         existing_payload_data.get("documents")
         if isinstance(existing_payload_data.get("documents"), list)
@@ -360,7 +387,7 @@ def build_policy_match_payload(
 
     documents_out: list[dict[str, Any]] = []
     doc_index_by_id: dict[str, dict[str, Any]] = {}
-    doc_index_by_key: dict[str, dict[str, Any]] = {}
+    doc_index_by_key: dict[str, dict[str, Any] | None] = {}
 
     for d in source_docs:
         if not isinstance(d, dict):
@@ -375,12 +402,17 @@ def build_policy_match_payload(
         pages_out: list[dict[str, Any]] = []
         pages_by_num: dict[int, dict[str, Any]] = {}
 
+        seen_pages = set()
         for pg in raw_pages:
             if not isinstance(pg, dict):
                 continue
             pno = _page_number_of(pg)
             if pno is None:
                 continue
+
+            if pno in seen_pages:
+                raise ValueError("Duplicate page number. Reprocess document before publishing.")
+            seen_pages.add(pno)
 
             canonical_width_px = _to_positive_int(pg.get("image_width_px"))
             canonical_height_px = _to_positive_int(pg.get("image_height_px"))
@@ -426,13 +458,12 @@ def build_policy_match_payload(
             "file_name": file_name,
             "pages_by_num": pages_by_num,
         }
+        if doc_id in doc_index_by_id:
+            raise ValueError("Duplicate document ID. Check the extraction before publishing.")
         doc_index_by_id[doc_id] = indexed
         if file_name:
-            # Match Team 2's adapter: the first document wins when normalized names collide.
-            # Later documents must never overwrite the mapping and steal citations.
             doc_key = _document_key(file_name)
-            if doc_key not in doc_index_by_key:
-                doc_index_by_key[doc_key] = indexed
+            doc_index_by_key[doc_key] = indexed if doc_key not in doc_index_by_key else None
 
     facts_out: list[dict[str, Any]] = []
     for f_idx, fact in enumerate(team2_output.get("clinical_facts") or [], start=1):
@@ -485,6 +516,8 @@ def build_policy_match_payload(
                     )
                     if region is not None:
                         regions.append(region)
+                if len(regions) != len(matched_blocks) or len({r["evidence_id"] for r in regions}) != len(regions):
+                    regions = []
 
             cit_record: dict[str, Any] = {
                 "citation_id": cit_id,
@@ -507,6 +540,8 @@ def build_policy_match_payload(
             "event_date": fact.get("event_date"),
             "citations": citations_out,
         }
+        quotes = {c["quote"] for c in citations_out if isinstance(c.get("quote"), str) and c["quote"].strip()}
+        fact_record["source_text"] = next(iter(quotes)) if len(quotes) == 1 else None
         if fact.get("policy_match") is not None:
             fact_record["policy_match"] = copy.deepcopy(fact["policy_match"])
         facts_out.append(fact_record)
@@ -563,6 +598,7 @@ def upsert_policy_match_result(
     team2_output: dict[str, Any],
     team4_output: dict[str, Any] | None = None,
     policy_meta: dict[str, Any] | None = None,
+    evaluation_id: str | None = None,
 ) -> dict[str, Any]:
     """Idempotently persist or update public.policy_match_results keyed by case_id."""
     case_id = str(case_row.get("case_id") or "").strip()
@@ -589,6 +625,8 @@ def upsert_policy_match_result(
         existing_payload=existing_payload if isinstance(existing_payload, dict) else None,
     )
 
+    if evaluation_id:
+        payload["evaluation_id"] = evaluation_id
     overall_status = (team2_output.get("policy_verification") or {}).get("overall_status")
     case_number = str(case_row.get("case_number") or "").strip() or None
 
@@ -610,7 +648,9 @@ def upsert_policy_match_result(
             .data
             or []
         )
-        return updated[0] if updated else {**existing, **update_fields}
+        if len(updated) != 1:
+            raise RuntimeError("Evidence update not confirmed.")
+        return updated[0]
 
     record: dict[str, Any] = {
         "match_id": str(uuid.uuid4()),
@@ -627,4 +667,6 @@ def upsert_policy_match_result(
         .data
         or []
     )
-    return inserted[0] if inserted else record
+    if len(inserted) != 1:
+        raise RuntimeError("Evidence insert not confirmed.")
+    return inserted[0]

@@ -388,8 +388,8 @@ def _adapt_known_requirements_met(
     completeness = team2_output.get("completeness") or {}
     requirements = []
     for req in completeness.get("requirements") or []:
-        if not isinstance(req, dict):
-            continue
+        if not isinstance(req, dict) or req.get("status") != "PRESENT":
+            raise IntegrationError(409, "MANUAL_REVIEW_REQUIRED", "Inconsistent requirements checklist.")
         item = {
             "requirement_id": str(req.get("requirement_id") or req.get("document_name") or "REQ"),
             "document_name": str(req.get("document_name") or ""),
@@ -475,7 +475,8 @@ def generate_or_get_rfi(
         package_status = str((team2_output.get("package_match") or {}).get("status") or "").upper()
         comp_status = str((team2_output.get("completeness") or {}).get("status") or "").upper()
 
-        if force_recheck and package_status == "MATCHED" and comp_status == "KNOWN_REQUIREMENTS_MET":
+        # Refresh controls cache reuse, not interpretation of a fresh checklist.
+        if package_status == "MATCHED" and comp_status == "KNOWN_REQUIREMENTS_MET":
             adapted = _adapt_known_requirements_met(
                 team2_output,
                 database_case_id=resolved_id,
@@ -492,6 +493,8 @@ def generate_or_get_rfi(
                 raise IntegrationError(409, "MANUAL_REVIEW_REQUIRED", str(exc)) from exc
 
         rfi_result = build_case_result(adapted)
+        if comp_status == "KNOWN_REQUIREMENTS_MET":
+            rfi_result["completeness_scope"] = "KNOWN_REQUIREMENTS_ONLY"
         html_text = render_rfi_html(rfi_result) if is_rfi_required(rfi_result) else None
 
         saved = save_rfi_record(

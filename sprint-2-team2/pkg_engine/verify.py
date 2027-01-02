@@ -9,11 +9,20 @@ CONFIG = json.loads((Path(__file__).parents[1] / "config" / "requirements.json")
 
 def classify(file_name, text, doc_category=None):
     """Type of one document. Explicit visual/RFI photo metadata first, then file name, then heading."""
-    if str(doc_category or "").strip().upper() in {"PATIENT_PHOTO", "PHOTO"}:
+    category = str(doc_category or "").strip().upper()
+    name = re.sub(r"[^a-z0-9]+", " ", file_name.lower())
+    if category == "PATIENT_PHOTO":
+        return "PATIENT_PHOTO"
+    if category in {"PHOTO", "TREATMENT_PHOTO"} or "photo" in name:
+        if re.search(r"\b(pre|intra|post|before|during|after)\b", name):
+            return "TREATMENT_PHOTO"
+        if category != "TREATMENT_PHOTO" and re.search(r"\b(patient|portrait)\b", name):
+            return "PATIENT_PHOTO"
         return "PHOTO"
     for source in (file_name.lower(), text[:300].lower()):
         s = re.sub(r"[_\-]+", " ", source)
         for kind, pattern in (
+                ("CLINICAL_NOTES", r"clinical notes?"),
                 ("DISCHARGE_MEDICATIONS", r"discharge medication"),
                 ("DISCHARGE_SUMMARY", r"discharge summary"),
                 ("OPERATIVE_NOTE", r"operative|surgical procedur|ot note"),
@@ -54,8 +63,8 @@ EVIDENCE = {
     "biometry": (("BIOMETRY",), None),
     "ecg": (("ECG",), None),
     "iol_sticker": (("IOL_STICKER",), None),
-    "patient_photo": (("PHOTO",), None),
-    "treatment_photos": (("PHOTO",), None),
+    "patient_photo": (("PATIENT_PHOTO",), None),
+    "treatment_photos": (("TREATMENT_PHOTO",), None),
     "usg_abdomen": (("RADIOLOGY",), lambda t: re.search(r"ultrasound|\busg\b", t, re.I)),
     "xray": (("RADIOLOGY",), lambda t: re.search(r"x[ -]?ray|radiograph", t, re.I)),
     "implant_sticker": (("IOL_STICKER",), None),
@@ -70,10 +79,18 @@ EVIDENCE = {
 
 def check_rule(rule, documents, reference_date):
     types, test = EVIDENCE[rule["evidence"]]
-    found = [d for d in documents if d["type"] in types and (test is None or test(d["text"]))]
+    visual = rule["evidence"] in {"patient_photo", "treatment_photos", "iol_sticker", "implant_sticker"}
+    found = [d for d in documents if d["type"] in types and (visual or d["text"].strip())
+             and (test is None or test(d["text"]))]
     if rule["evidence"] == "treatment_photos" and found:
-        names = " ".join(d["file_name"].lower() for d in found)
-        if not all(re.search(p, names) for p in ("pre|before", "intra|during", "post|after")):
+        stages = set()
+        for photo in found:
+            tokens = set(re.findall("[a-z]+", photo["file_name"].lower()))
+            matches = [i for i, group in enumerate(({"pre", "before"}, {"intra", "during"}, {"post", "after"}))
+                       if tokens & group]
+            if len(matches) == 1:
+                stages.add(matches[0])
+        if len(stages) != 3:
             return "NEEDS_REVIEW", found, "photos present but before/during/after not identifiable"
     if not found:
         return "MISSING", [], "no matching document in the case"

@@ -1719,3 +1719,15 @@ class UploaderEndToEndWorkflowTests(TestCase):
             self.assertEqual(bad_med_doc["document_status"], "RFI_RESCAN_REQUIRED")
             self.assertIn("NO_TEXT_DETECTED", bad_med_doc["pages"][0]["rfi_reasons"])
             self.assertEqual(bad_med_doc["pages"][0]["page_action"], "TRIGGER_PAGE_RFI_RESCAN")
+
+
+class RetryBacklogTests(TestCase):
+    def test_exhausted_jobs_do_not_hide_pending_work(self):
+        from uploader.job_queue import claim_next_job
+        case = uuid.uuid4()
+        for _ in range(11):
+            ProcessingJob.objects.create(case_id=case, job_type="CASE_EXTRACTION", status="FAILED",
+                                         retry_count=3, max_retries=3)
+        pending = ProcessingJob.objects.create(case_id=case, job_type="CASE_EXTRACTION")
+        self.assertEqual(claim_next_job(case_id=case, retry_failed=True).job_id, pending.job_id)
+        self.assertIsNone(claim_next_job(case_id=case, retry_failed=True))

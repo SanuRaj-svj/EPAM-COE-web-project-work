@@ -199,3 +199,8 @@
   stroke: #ca8a04;
   stroke-width: 0.0025;
 }
+
+/* Keep horizontal zoom inside the embedded viewer. */
+.ec-two-col .ec-viewer-shell { min-height: 0; max-height: 80vh; overflow: auto; }
+.ec-two-col .ec-viewer-canvas { align-items: flex-start; }
+.ec-two-col .ec-page-stage { flex-shrink: 0; }

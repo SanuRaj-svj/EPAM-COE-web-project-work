@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, FileText, RefreshCw } from 'lucide-react'
 import CitationWindowSection from '../../components/reviewer/CitationWindowSection'
@@ -61,21 +61,26 @@ export default function CaseReviewDetailPage() {
   const requestedSection = searchParams.get('section')
   const activeSection = VALID_SECTIONS.has(requestedSection) ? requestedSection : 'case'
 
+  const request = useRef(0)
   const loadDetail = useCallback(
     async ({ silent = false } = {}) => {
       if (!caseId || IS_DEV_SAMPLE_MODE) return
+      const ticket = ++request.current
       if (!silent) {
         setError('')
         setLoading(true)
       }
       try {
         const data = await fetchReviewerCaseDetail(caseId)
+        if (ticket !== request.current) return
         setDetail(data)
         setError('')
       } catch (err) {
+        if (ticket !== request.current) return
+        setDetail(null)
         setError(err.message || 'Unable to load case details.')
       } finally {
-        setLoading(false)
+        if (ticket === request.current) setLoading(false)
       }
     },
     [caseId],
@@ -85,44 +90,29 @@ export default function CaseReviewDetailPage() {
     if (IS_DEV_SAMPLE_MODE || !caseId) {
       return undefined
     }
-    let active = true
-    async function init() {
-      try {
-        const data = await fetchReviewerCaseDetail(caseId)
-        if (active) {
-          setDetail(data)
-          setError('')
-        }
-      } catch (err) {
-        if (active) {
-          setError(err.message || 'Unable to load case details.')
-        }
-      } finally {
-        if (active) {
-          setLoading(false)
-        }
-      }
+    const timer = setTimeout(() => loadDetail(), 0)
+    const refresh = () => {
+      if (!document.hidden) loadDetail({ silent: true })
     }
-    init()
+    window.addEventListener('focus', refresh)
     return () => {
-      active = false
+      request.current++
+      clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
     }
-  }, [caseId])
+  }, [caseId, loadDetail])
 
   const liveStatus = detail?.case?.case_status
   useEffect(() => {
-    if (IS_DEV_SAMPLE_MODE || !caseId || liveStatus !== 'PROCESSING') {
-      return undefined
-    }
+    if (IS_DEV_SAMPLE_MODE || !caseId || !liveStatus) return undefined
     const timer = setInterval(() => {
-      if (typeof document === 'undefined' || !document.hidden) {
-        loadDetail({ silent: true })
-      }
-    }, POLL_INTERVAL_MS)
+      if (!document.hidden) loadDetail({ silent: true })
+    }, liveStatus === 'PROCESSING' ? POLL_INTERVAL_MS : 30000)
     return () => clearInterval(timer)
   }, [caseId, liveStatus, loadDetail])
 
-  const activeDetail = IS_DEV_SAMPLE_MODE ? getSampleReviewerCaseDetail(caseId) : detail
+  const activeDetail = IS_DEV_SAMPLE_MODE ? getSampleReviewerCaseDetail(caseId) :
+    detail?.case?.case_id === caseId ? detail : null
 
   if (loading) {
     return (
@@ -310,6 +300,10 @@ export default function CaseReviewDetailPage() {
               <dd>{displayText(caseInfo.sum_insured)}</dd>
             </div>
             <div className="detail-item">
+              <dt>Monetary limits</dt>
+              <dd>Not assessed by this review</dd>
+            </div>
+            <div className="detail-item">
               <dt>Package / Benefit Information</dt>
               <dd>{policyPackageInfo}</dd>
             </div>
@@ -392,17 +386,26 @@ export default function CaseReviewDetailPage() {
 
       <div hidden={activeSection !== 'decision'}>
         <ReviewerDecisionSection
+          key={`${caseId}:${activeDetail.evaluation_id}`}
           caseId={caseInfo.case_id || caseId}
+          evaluationId={activeDetail.evaluation_id}
+          ready={caseInfo.case_status === 'READY_FOR_REVIEW'}
+          mayApprove={caseInfo.policy_verification_status === 'SUPPORTS_COVERAGE' &&
+            !activeDetail.team4_confidence?.flags?.length && !activeDetail.team2_matching?.policy_verification?.missing_evidence?.length}
+          note={activeDetail.evaluation_note}
           decisionRecord={activeDetail.reviewer_decision}
           readOnlyDemo={IS_DEV_SAMPLE_MODE}
           onDecisionSaved={(record) => {
-            setDetail((prev) => (prev ? { ...prev, reviewer_decision: record } : prev))
+            setDetail((prev) => (prev?.case?.case_id === caseId && prev?.evaluation_id === record.evaluation_id ? { ...prev, reviewer_decision: record } : prev))
           }}
         />
       </div>
 
       {activeSection === 'citations' ? (
-        <CitationWindowSection caseNumber={caseInfo.case_number} />
+        IS_DEV_SAMPLE_MODE || activeDetail.evaluation_id ? (
+          <CitationWindowSection caseNumber={caseInfo.case_number} caseId={IS_DEV_SAMPLE_MODE ? null : caseInfo.case_id}
+            evaluationId={activeDetail.evaluation_id} />
+        ) : <p role="status">{activeDetail.evaluation_note || 'Waiting for evidence publication.'}</p>
       ) : null}
     </section>
   )

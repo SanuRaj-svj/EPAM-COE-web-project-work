@@ -118,6 +118,16 @@ export default function UploadReports() {
     setSubmitError('')
 
     const resolvedCaseNumber = caseNumber.trim()
+    const fields = new FormData(event.currentTarget)
+    const policy = {}
+    for (const name of ['insurer_name', 'product_name', 'policy_version', 'applicable_date', 'policy_start_date']) {
+      const value = String(fields.get(name) || '').trim()
+      if (value) policy[name] = value
+    }
+    if (Object.keys(policy).length && !(policy.insurer_name && policy.product_name && policy.policy_version && policy.applicable_date)) {
+      setSubmitError('Enter insurer, product, version and applicable date together or leave policy details blank.')
+      return
+    }
     const photoErr = patientPhoto ? validatePatientPhotoFile(patientPhoto) : ''
     const hasAnyDoc = files.length > 0 || Boolean(patientPhoto)
 
@@ -147,6 +157,7 @@ export default function UploadReports() {
         caseNumber: resolvedCaseNumber,
         patientPseudoId,
         patientGender,
+        policy,
         patientPhoto,
         files,
         onUploadProgress: (pct) => setUploadProgress(pct),
@@ -253,6 +264,19 @@ export default function UploadReports() {
         </div>
 
         {/* Section A: Dedicated Patient Photograph Upload */}
+        <fieldset className="space-y-3">
+          <legend>Policy for review (optional for intake only)</legend>
+          <div className="form-grid">
+            {Object.entries({ insurer_name: 'Insurer', product_name: 'Policy product', policy_version: 'Version',
+              applicable_date: 'Applicable date', policy_start_date: 'Inception date (if known)' }).map(([key, label]) => (
+              <div className="field" key={key}>
+                <label htmlFor={key}>{label}</label>
+                <input id={key} name={key} type={key.endsWith('_date') ? 'date' : 'text'} disabled={submitting} />
+              </div>
+            ))}
+          </div>
+        </fieldset>
+
         <section className="space-y-3 border-t border-slate-200 pt-5" aria-labelledby="section-photo-heading">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>

@@ -35,7 +35,7 @@ function formatTimestamp(isoString) {
 }
 
 export default function ReviewerDecisionSection({
-  caseId,
+  caseId, evaluationId, ready, mayApprove, note,
   decisionRecord,
   readOnlyDemo = false,
   onDecisionSaved,
@@ -120,6 +120,10 @@ export default function ReviewerDecisionSection({
     )
   }
 
+  if (!readOnlyDemo && (!ready || !evaluationId)) {
+    return <p role="status">{note || 'A current evaluation is required before a recommendation.'}</p>
+  }
+
   const trimmedReason = reason.trim()
   const showDecisionError = (decisionTouched || submitAttempted) && !decision
   const showReasonError = (reasonTouched || submitAttempted) && trimmedReason.length < 10
@@ -147,6 +151,7 @@ export default function ReviewerDecisionSection({
     try {
       const response = await submitReviewerDecision(caseId, {
         decision,
+        evaluation_id: evaluationId,
         reason: trimmedReason,
         remarks: remarks.trim(),
       })
@@ -195,6 +200,7 @@ export default function ReviewerDecisionSection({
           <legend className="text-sm font-semibold text-slate-800 mb-2">
             Assessment Recommendation <span aria-hidden="true" className="text-rose-600">*</span>
           </legend>
+          {!mayApprove && <p>Approval requires verified coverage with no unresolved flags.</p>}
           <div className="grid gap-2.5 sm:grid-cols-3">
             {DECISION_OPTIONS.map((opt, idx) => {
               const optionId = `${headingId}-${opt.value}`
@@ -214,6 +220,7 @@ export default function ReviewerDecisionSection({
                       type="radio"
                       id={optionId}
                       name="decision"
+                      disabled={opt.value === 'RECOMMEND_APPROVAL' && !mayApprove}
                       value={opt.value}
                       checked={checked}
                       required

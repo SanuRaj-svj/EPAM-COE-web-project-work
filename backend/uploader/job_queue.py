@@ -5,6 +5,7 @@ import logging
 from typing import Any
 
 from django.db import IntegrityError, transaction
+from django.db.models import F
 from django.utils import timezone
 
 from integration.service import generate_or_get_rfi, get_primary_client
@@ -93,16 +94,16 @@ def claim_next_job(*, case_id: str | None = None, retry_failed: bool = False) ->
         qs = ProcessingJob.objects.filter(status__in=statuses).order_by("created_at")
         if case_id:
             qs = qs.filter(case_id=case_id)
+        if retry_failed:
+            qs = qs.exclude(status=ProcessingJob.Status.FAILED, retry_count__gte=F("max_retries"))
         for candidate in qs[:10]:
-            if candidate.status == ProcessingJob.Status.FAILED and candidate.retry_count >= candidate.max_retries:
-                continue
             updated = ProcessingJob.objects.filter(
                 job_id=candidate.job_id,
                 status=candidate.status,
             ).update(
                 status=ProcessingJob.Status.RUNNING,
                 retry_count=candidate.retry_count + (1 if candidate.status == ProcessingJob.Status.FAILED else 0),
-                error_message="",
+                error_message="", completed_at=None, updated_at=timezone.now(),
             )
             if updated == 1:
                 candidate.refresh_from_db()
@@ -331,12 +332,12 @@ def _run_case_package_matching_job(job: ProcessingJob, sb) -> None:
 
     repo.log_audit(sb, case_id=case_id, action="RFI_FULFILMENT_UPDATED")
 
-    try:
-        from integration.reviewer_service import evaluate_and_persist_reviewer_results
+    from integration.reviewer_service import evaluate_and_persist_reviewer_results
 
-        evaluate_and_persist_reviewer_results(sb, case_id, current_job_id=str(job.job_id))
-    except Exception:
-        logger.warning("Reviewer Team 1/2/4 persistence deferred for case %s", case_id, exc_info=True)
+    if not evaluate_and_persist_reviewer_results(sb, case_id, current_job_id=str(job.job_id)):
+        # A legacy intake may intentionally have no policy. Preserve completed Sprint 2 work.
+        repo.log_audit(sb, case_id=case_id, action="REVIEW_EVALUATION_DEFERRED")
+        logger.warning("Reviewer evaluation deferred for case %s; check policy and case readiness", case_id)
 
 
 def execute_job(job: ProcessingJob, sb=None) -> ProcessingJob:

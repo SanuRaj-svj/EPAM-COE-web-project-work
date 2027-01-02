@@ -80,6 +80,8 @@ def run(sb, cat, case_numbers=None, dry=False, force=False, sync_columns=False):
                     red.get("doc_category")
                     or (audit_doc.get("document_kind") if isinstance(audit_doc, dict) else None)
                 )
+                if isinstance(audit_doc, dict) and audit_doc.get("document_kind") == "PATIENT_PHOTO":
+                    doc_category = "PATIENT_PHOTO"
                 text = red.get("masked_text") or "\n".join(p.get("masked_text") or "" for p in red.get("pages") or [])
                 texts.append((d["file_name"], text, doc_category))
             result = evaluate(cat, build_case(cn, texts, row["master_fhir_bundle_json"]))

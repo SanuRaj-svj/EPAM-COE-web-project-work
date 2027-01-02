@@ -94,6 +94,7 @@ function _uploadProgressConfig(onUploadProgress) {
 }
 
 export async function uploadCaseDocuments({
+  policy = {},
   caseNumber,
   patientPseudoId = '',
   patientGender = '',
@@ -103,6 +104,9 @@ export async function uploadCaseDocuments({
   onUploadProgress = null,
 }) {
   const formData = new FormData()
+  for (const key of ['insurer_name', 'product_name', 'policy_version', 'applicable_date', 'policy_start_date']) {
+    if (policy[key]) formData.append(key, policy[key])
+  }
   formData.append('case_number', String(caseNumber || '').trim())
   if (patientPseudoId) formData.append('patient_pseudo_id', patientPseudoId.trim())
   if (patientGender) formData.append('patient_gender', patientGender.trim())

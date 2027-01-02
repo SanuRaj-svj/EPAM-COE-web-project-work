@@ -272,7 +272,7 @@ class ReviewerCasesView(APIView):
                 {
                     "success": False,
                     "status": "REVIEWER_CASES_UNAVAILABLE",
-                    "message": str(exc),
+                    "message": "Review service unavailable. Refresh before retrying.",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
@@ -297,7 +297,7 @@ class ReviewerCaseDetailView(APIView):
                 {
                     "success": False,
                     "status": "REVIEWER_DETAIL_UNAVAILABLE",
-                    "message": str(exc),
+                    "message": "Review service unavailable. Refresh before retrying.",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
@@ -314,6 +314,7 @@ class ReviewerCaseDecisionView(APIView):
             record = record_reviewer_decision(
                 sb,
                 case_id=str(case_id),
+                evaluation_id=payload.get("evaluation_id", ""),
                 decision=payload.get("decision", ""),
                 reason=payload.get("reason", ""),
                 remarks=payload.get("remarks", ""),
@@ -341,7 +342,7 @@ class ReviewerCaseDecisionView(APIView):
                 {
                     "success": False,
                     "status": "REVIEWER_DECISION_FAILED",
-                    "message": str(exc),
+                    "message": "Review service unavailable. Refresh before retrying.",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
@@ -356,9 +357,9 @@ class CaseEvidenceView(APIView):
             sb = get_primary_client()
             result = (
                 sb.table("policy_match_results")
-                .select("case_number, match_payload")
+                .select("case_id, case_number, match_payload")
                 .eq("case_number", str(case_number).strip())
-                .limit(1)
+                .limit(2)
                 .execute()
             )
             rows = result.data or []
@@ -371,13 +372,21 @@ class CaseEvidenceView(APIView):
                     },
                     status=status.HTTP_404_NOT_FOUND,
                 )
-            return Response(rows[0]["match_payload"])
+            row = rows[0]
+            detail = get_reviewer_case_detail(sb, str(row["case_id"])) if len(rows) == 1 else None
+            evidence = row["match_payload"]
+            if (not detail or not detail.get("evaluation_id")
+                    or detail["case"]["case_number"] != case_number or evidence.get("case_number") != case_number
+                    or str(evidence.get("case_id")) != str(row["case_id"])
+                    or detail["evaluation_id"] != evidence.get("evaluation_id")):
+                return Response({"status": "STALE_EVIDENCE", "message": "Refresh or re-check completeness."}, status=409)
+            return Response(evidence)
         except Exception as exc:
             return Response(
                 {
                     "success": False,
                     "status": "EVIDENCE_UNAVAILABLE",
-                    "message": str(exc),
+                    "message": "Unable to verify current evidence.",
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )

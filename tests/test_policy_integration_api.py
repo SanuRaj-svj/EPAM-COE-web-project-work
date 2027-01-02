@@ -884,3 +884,26 @@ def test_clause_review_requires_non_empty_reason_for_approval_and_rejection(
     assert history.data["history"][0]["reviewer"] == f"reviewer:{approver_id}"
     assert history.data["history"][0]["new_status"] == "APPROVED"
     assert history.data["history"][0]["reason"] == "Verified policy wording."
+
+
+@pytest.mark.django_db
+def test_unpublished_candidate_cannot_receive_approval(monkeypatch):
+    document, _, _, _ = _create_fixture()
+    cid = "NOT-PERSISTED"
+    document.extraction_result = {"structure": {"result": {"clause_candidates": [{"candidate_id": cid}]}}}
+    document.save(update_fields=["extraction_result"])
+    actor = str(uuid.uuid4())
+    monkeypatch.setenv("POLICY_APPROVER_REVIEWER_IDS", actor)
+    client = APIClient()
+    client.force_authenticate(user=_reviewer_principal(role="ADMIN", reviewer_id=actor))
+    url = f"/api/policy/v1/documents/{document.id}/clauses/review/"
+    result = client.post(url, dict(candidate_id=cid, status="APPROVED", reason="Reviewed by admin"), format="json")
+    assert result.status_code == 409
+    assert result.data["status"] == "CLAUSE_NOT_PUBLISHED"
+    for model in (ReviewHistory, ClauseReviewAudit):
+        assert not model.objects.filter(document=document, candidate_id=cid).exists()
+    PolicyClause.objects.filter(document=document, candidate_id="CLAUSE-PENDING").update(review_status="NEEDS_REVIEW")
+    result = client.post(url, dict(candidate_id="CLAUSE-PENDING", status="APPROVED", reason="Evidence verified"),
+                         format="json")
+    assert result.status_code == 200
+    assert ReviewHistory.objects.get(document=document, candidate_id="CLAUSE-PENDING").previous_status == "NEEDS_REVIEW"
