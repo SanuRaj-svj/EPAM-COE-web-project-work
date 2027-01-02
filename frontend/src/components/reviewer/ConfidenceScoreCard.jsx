@@ -23,7 +23,7 @@ function ComponentRow({ label, component }) {
 }
 
 export default function ConfidenceScoreCard({ confidence, evaluationNote, caseStatus }) {
-  if (!confidence) {
+  if (confidence?.admissibility_confidence_score == null) {
     const badgeStatus =
       caseStatus === 'PROCESSING_FAILED' || caseStatus === 'PROCESSING'
         ? caseStatus
@@ -52,7 +52,7 @@ export default function ConfidenceScoreCard({ confidence, evaluationNote, caseSt
   const score = confidence.admissibility_confidence_score
 
   const scoreTone =
-    score >= 75
+    score >= 75 && flags.length === 0
       ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
       : score >= 45
         ? 'text-amber-800 bg-amber-50 border-amber-200'

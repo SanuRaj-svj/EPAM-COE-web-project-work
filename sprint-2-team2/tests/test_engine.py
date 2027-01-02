@@ -209,3 +209,20 @@ def test_a_doubtful_case_never_keeps_a_package(cat, procedures, documents):
     assert r["match_status"] != "MATCHED" and r["selected_package"] is None
     assert r["document_status"] == "NOT_CHECKED" and r["checklist"] == []
     assert to_output(r)["package_match"]["selected_package_code"] is None
+
+
+def test_visual_and_text_modalities():
+    from pkg_engine.verify import classify, check_rule
+
+    def result(key, names):
+        docs = [dict(type=classify(n, ""), text="", file_name=n) for n in names]
+        return check_rule(dict(evidence=key), docs, None)[0]
+
+    stages = ["Pre_Photo.jpg", "Intra_Photo.jpg", "Post_Photo.jpg"]
+    assert result("patient_photo", stages) == "MISSING"
+    assert result("treatment_photos", ["Patient_Photo.jpg"]) == "MISSING"
+    assert result("treatment_photos", stages) == "PRESENT"
+    assert result("treatment_photos", stages[:2]) == "NEEDS_REVIEW"
+    assert result("patient_photo", stages + ["Patient_Photo.jpg"]) == "PRESENT"
+    assert result("operative_note", ["Operative_Note.pdf"]) == "MISSING"
+    assert classify("Clinical_Notes.pdf", "Notes") == "CLINICAL_NOTES"

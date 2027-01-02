@@ -123,6 +123,7 @@ def _documents(data):
         info[key] = {
             "document_id": document.get("document_id") or document.get("doc_id"),
             "page_count": page_count,
+            "visual_document": document.get("visual_document") is True,
         }
         names.append(file_name)
     return names, info, duplicates
@@ -136,19 +137,46 @@ def _from_case_summary(data):
     findings = []
     for kind, key in (("diagnosis", "diagnoses"), ("procedure", "procedures")):
         merged = {}
-        for index, item in enumerate(_list_of_dicts(data, key, "case")):
+        items = _list_of_dicts(data, key, "case")
+        dates = {}
+        for index, item in enumerate(items):
+            where = f"case.{key}[{index}]"
+            name = _text_or_none(item, "name", where)
+            day = _text_or_none(item, "event_date", where)
+            if clean_name(name) and day:
+                dates.setdefault(name_key(name), set()).add(day)
+        for index, item in enumerate(items):
             where = f"case.{key}[{index}]"
             name = _text_or_none(item, "name", where)
             if not clean_name(name):
                 continue
+            # Only attach an undated duplicate to an unambiguous date.
+            known = dates.get(name_key(name), set())
+            day = item.get("event_date") or (next(iter(known)) if len(known) == 1 else None)
             entry = merged.setdefault(
-                name_key(name),
+                (name_key(name), day),
                 {"fact_id": None, "type": kind, "name": clean_name(name), "event_date": None, "evidence": []},
             )
             entry["event_date"] = entry["event_date"] or _text_or_none(item, "event_date", where)
             quote = _text_or_none(item, "source_text", where)
+            sources = _list_of_dicts(item, "sources", where)
             for file_name in _list_of_text(item, "source_documents", where) or [None]:
-                _add_evidence(entry, file_name, None, quote)
+                distinct = [s for s in sources if s.get("file_name") == file_name]
+                if not distinct:
+                    # Earlier bundles kept independent quotations in each document's extraction.
+                    for doc in _list_of_dicts(data, "documents", "case"):
+                        if doc.get("file_name") != file_name or not isinstance(doc.get("extraction"), dict):
+                            continue
+                        for original in _list_of_dicts(doc["extraction"], key, "extraction"):
+                            if (name_key(original.get("name") or "") == name_key(name)
+                                    and original.get("event_date") == item.get("event_date")):
+                                distinct.append(dict(quote=original.get("source_text"), document_id=doc.get("doc_id")))
+                if distinct:
+                    for s in distinct:
+                        _add_evidence(entry, file_name, None, _text_or_none(s, "quote", where),
+                                      document_id=s.get("document_id"))
+                else:
+                    _add_evidence(entry, file_name, None, quote if not sources else None)
         findings += list(merged.values())
 
     return findings

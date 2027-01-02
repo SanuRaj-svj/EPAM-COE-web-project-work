@@ -332,8 +332,13 @@ def _invalidate_stale_reviewer_cache(case_row: dict[str, Any]) -> dict[str, Any]
     """Clear previously cached Team 2/Team 4 evaluation when new/replaced docs trigger reprocessing."""
     updates: dict[str, Any] = {}
     audit = case_row.get("case_audit_summary")
-    if isinstance(audit, dict) and ("sprint3_team2" in audit or "sprint3_team4" in audit):
+    if isinstance(audit, dict) and any(k in audit for k in (
+            "sprint3_team2", "sprint3_team4", "sprint3_revision", "reviewer_decision", "sprint3_policy_identity")):
+        from integration.review_checks import supersede_decision
         cleaned = dict(audit)
+        supersede_decision(cleaned)
+        cleaned.pop("sprint3_revision", None)
+        cleaned.pop("sprint3_policy_identity", None)
         cleaned.pop("sprint3_team2", None)
         cleaned.pop("sprint3_team4", None)
         updates["case_audit_summary"] = cleaned
@@ -367,6 +372,7 @@ def _build_case_context_updates(
     organization_type: str = "",
     insurer_name: str = "",
     hospital_name: str = "",
+    policy_selection: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Populate insurer or hospital identity separately using verified org type or explicit inputs.
     Never writes coordinator organization into hospital_reg_no.
@@ -388,6 +394,20 @@ def _build_case_context_updates(
         ctx["organization_type"] = org_kind
     elif coordinator_org and not ctx.get("organization_type"):
         ctx["organization_type"] = "UNKNOWN"
+
+    if explicit_insurer and (policy_selection or ctx.get("policy_version")) and ctx.get("insurer_name"):
+        if explicit_insurer.casefold() != ctx["insurer_name"].casefold():
+            raise UploaderError(409, "POLICY_CONFLICT", "The existing case has a different insurer.")
+    if policy_selection:
+        from integration.reviewer_service import _load_team1_clauses
+        if any(ctx.get(k) and str(ctx[k]).casefold() != v.casefold() for k, v in policy_selection.items()):
+            raise UploaderError(409, "POLICY_CONFLICT", "The existing policy cannot be overwritten.")
+        ctx.update(policy_selection, insurer_name=explicit_insurer)
+        proposed = {**(existing_case or {}), "case_audit_summary": {**audit, "case_context": ctx}}
+        _, meta = _load_team1_clauses(proposed, include_clauses=False)
+        if not meta["available"]:
+            raise UploaderError(400, meta["status"], meta["message"])
+        ctx["policy_document_id"] = meta["document_id"]
 
     if explicit_insurer:
         ctx["insurer_name"] = explicit_insurer
@@ -415,6 +435,7 @@ def upload_documents_to_case(
     organization_type: str = "",
     insurer_name: str = "",
     hospital_name: str = "",
+    policy_selection: dict[str, str] | None = None,
     hospital_reg_no: str = "",
     replace_existing: bool = False,
     enqueue_jobs: bool = True,
@@ -474,6 +495,7 @@ def upload_documents_to_case(
             organization_type=org_type_hint,
             insurer_name=insurer_name,
             hospital_name=hospital_name,
+            policy_selection=policy_selection,
         )
         if merged_audit != (case_row.get("case_audit_summary") or {}):
             meta_update["case_audit_summary"] = merged_audit
@@ -496,6 +518,7 @@ def upload_documents_to_case(
                 organization_type=org_type_hint,
                 insurer_name=insurer_name,
                 hospital_name=hospital_name,
+                policy_selection=policy_selection,
             ),
         }
         if explicit_reg_no:

@@ -20,7 +20,7 @@ const OTHER_DOC_UUID = '44444444-4444-4444-8444-444444444444'
 
 test('adapts clean Team 3 contract fixture P01-DEMO-001 without altering structure', () => {
   const raw = loadJson('../mocks/evidence/P01-DEMO-001.json')
-  const adapted = adaptEvidencePayload(raw, { authoritativeCaseNumber: 'P01-DEMO-001' })
+  const adapted = adaptEvidencePayload(raw, { authoritativeCaseNumber: 'P01-DEMO-001', mode: 'mock' })
 
   assert.equal(adapted.schema_version, '1.0')
   assert.equal(adapted.case_number, 'P01-DEMO-001')
@@ -129,7 +129,7 @@ test('adapts raw Team 2 legacy payload, preserves duplicate fact names, and whit
   const cit = adapted.clinical_facts[0].citations[0]
   assert.equal('char_start' in cit, false)
   assert.equal('char_end' in cit, false)
-  assert.equal('verified' in cit, false)
+  assert.equal(cit.verified, true)
   assert.equal(cit.regions.length, 0)
   assert.match(cit.highlight_error, /coordinates are missing/i)
 })
@@ -151,7 +151,7 @@ test('handles uppercase AVAILABLE download status, rectangle fallback, and pixel
         name: 'Pixel-based finding',
         citations: [
           {
-            citation_id: 'CIT-PX',
+            citation_id: 'CIT-PX', verified: true, quote_match: 'exact',
             document_id: 'DOC-PX',
             file_name: 'Scan.png',
             page_number: 1,
@@ -298,7 +298,7 @@ test('rejects out-of-bounds regions and strict-invalid page numbers fail-closed'
             regions: [{ block_id: 2, polygon: [[0.1, 0.1], [1.2, 0.1], [1.2, 0.2], [0.1, 0.2]] }],
           },
           {
-            citation_id: 'C-VALID',
+            citation_id: 'C-VALID', verified: true, quote_match: 'exact',
             document_id: 'DOC-1',
             page_number: 1,
             quote: 'q',
@@ -995,5 +995,29 @@ test('fails closed for missing or unverified download endpoints', () => {
     )
     assert.equal(adapted.documents[0].download.download_url, null)
     assert.equal(adapted.documents[0].download.status, 'unavailable')
+  }
+})
+
+test('rejects cross-case and stale reviewer selections', () => {
+  const payload = { case_number: 'C', case_id: CASE_UUID, evaluation_id: 'new' }
+  for (const request of [{ authoritativeCaseNumber: 'D' }, { caseId: OTHER_CASE_UUID }, { evaluationId: 'old' }]) {
+    assert.throws(() => adaptEvidencePayload(payload, request), /does not match/)
+  }
+})
+
+test('retains warnings but suppresses invalid highlights on released pages', () => {
+  for (const [verified, id, count] of [[false, DOC_UUID, 0], [true, OTHER_DOC_UUID, 0], [true, DOC_UUID, 1]]) {
+    const payload = buildSecurePayload({
+      caseId: CASE_UUID, documents: [{ document_id: DOC_UUID, file_name: 'a.png', masked_available: true,
+        pages: [{ page_number: 1, masked_image_url: task1Url(CASE_UUID, DOC_UUID, 1), width_px: 100, height_px: 100 }] }],
+      citations: [buildSecureCitation({ verified, quote_match: 'exact', warnings: ['Review'], regions: [
+        { block_id: 1, evidence_id: `${id}:p1:b1`, x: 0.1, y: 0.2, width: 0.1, height: 0.2 },
+      ] })],
+    })
+    const c = adaptEvidencePayload(payload).clinical_facts[0].citations[0]
+    assert.equal(c.verified, verified)
+    assert.deepEqual(c.warnings, ['Review'])
+    assert.equal(c.regions.length, count)
+    assert.equal(c.navigable, true)
   }
 })

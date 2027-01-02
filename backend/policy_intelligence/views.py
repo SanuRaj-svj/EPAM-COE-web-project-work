@@ -190,7 +190,15 @@ class ClauseReviewView(APIView):
             )
 
         with transaction.atomic():
-            review, created = ClauseReviewRecord.objects.select_for_update().get_or_create(
+            persisted_clause = PolicyClause.objects.select_for_update().filter(
+                document=document, candidate_id=values["candidate_id"],
+            ).first()
+            if persisted_clause is None:
+                return Response({
+                    "success": False, "status": "CLAUSE_NOT_PUBLISHED",
+                    "message": "Persist the extracted clause before reviewing it.",
+                }, status=status.HTTP_409_CONFLICT)
+            review, _ = ClauseReviewRecord.objects.select_for_update().get_or_create(
                 document=document,
                 candidate_id=values["candidate_id"],
                 defaults={
@@ -198,14 +206,12 @@ class ClauseReviewView(APIView):
                     "reason": "",
                 },
             )
-            previous_status = review.status
+            previous_status = persisted_clause.review_status
             review.status = values["status"]
             review.reason = values.get("reason", "")
             review.save(update_fields=["status", "reason", "updated_at"])
-            PolicyClause.objects.filter(
-                document=document,
-                candidate_id=values["candidate_id"],
-            ).update(review_status=values["status"])
+            persisted_clause.review_status = values["status"]
+            persisted_clause.save(update_fields=["review_status"])
             ClauseReviewAudit.objects.create(
                 document=document,
                 candidate_id=values["candidate_id"],
@@ -214,10 +220,6 @@ class ClauseReviewView(APIView):
                 new_status=values["status"],
                 reason=values.get("reason", ""),
             )
-            persisted_clause = PolicyClause.objects.filter(
-                document=document,
-                candidate_id=values["candidate_id"],
-            ).first()
             ReviewHistory.objects.create(
                 document=document,
                 clause=persisted_clause,

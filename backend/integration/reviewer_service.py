@@ -12,6 +12,7 @@ from django.db.models import Q
 from policy_intelligence.models import PolicyClause, PolicyDocument
 from policy_intelligence.serializers import PolicyClauseSerializer
 
+from integration.review_checks import consistent_payload, review_revision, supersede_decision
 from integration.org_utils import is_insurer_name
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -349,6 +350,9 @@ def _load_team1_clauses(
             )
 
         document = matching_documents[0]
+        context = (case_row.get("case_audit_summary") or {}).get("case_context") or {}
+        if context.get("policy_document_id") and str(document.id) != str(context["policy_document_id"]):
+            return [], _unavailable_policy_meta("POLICY_VERSION_NOT_FOUND", identity)
         approved_qs = (
             PolicyClause.objects.filter(
                 document=document,
@@ -433,7 +437,7 @@ def _load_jobs_by_case(case_ids: list[str] | None = None) -> dict[str, list[Any]
             by_case.setdefault(str(job.case_id), []).append(job)
     except Exception as exc:
         _log_retrieval_failure("processing job retrieval", exc)
-        return {}
+        raise RuntimeError("Cannot verify processing status. Retry shortly.") from exc
     return by_case
 
 
@@ -453,7 +457,9 @@ def _evaluate_health(
     docs_by_id = {str(d.get("doc_id") or ""): d for d in docs}
     latest_failed_job = None
     seen_targets: set[tuple[str, str]] = set()
-    for j in relevant_jobs:
+    # Jobs arrive newest first. A retry supersedes earlier failures even while
+    # the current worker itself is excluded from the active-job check.
+    for j in jobs:
         target = (str(j.job_type or ""), str(j.doc_id or ""))
         if target in seen_targets:
             continue
@@ -497,13 +503,11 @@ def _evaluate_health(
 
     failure_reason = None
     if is_failed:
-        if latest_failed_job is not None and latest_failed_job.error_message:
-            failure_reason = f"Processing failed ({latest_failed_job.job_type}): {latest_failed_job.error_message}"
-        elif failed_doc is not None:
-            reason = failed_doc.get("rfi_reason") or "Document processing failed."
-            failure_reason = f"{failed_doc.get('file_name') or 'Document'}: {reason}"
+        if latest_failed_job is not None:
+            failure_reason = (f"Processing failed ({latest_failed_job.job_type}). "
+                              f"Ask the coordinator to retry job {latest_failed_job.job_id}.")
         else:
-            failure_reason = "Case document processing failed."
+            failure_reason = "Processing failed. Ask the coordinator to check the document and retry."
 
     pending_reason = None
     if not pipeline_done and not is_failed:
@@ -601,6 +605,8 @@ def _build_team2_raw_case(
         return None
     audit = case_row.get("case_audit_summary") if isinstance(case_row.get("case_audit_summary"), dict) else {}
     identity = _resolve_insurer_and_hospital(case_row)
+    extracted = {str(item["doc_id"]): item.get("extraction") for item in bundle.get("documents", [])
+                 if isinstance(item.get("extraction"), dict)}
     return {
         "case_number": case_row.get("case_number") or str(case_row.get("case_id")),
         "hospital": identity["hospital_name"],
@@ -612,6 +618,8 @@ def _build_team2_raw_case(
             {
                 "doc_id": str(d.get("doc_id") or ""),
                 "file_name": d.get("file_name") or "",
+                "extraction": extracted.get(str(d.get("doc_id")), {}),
+                "visual_document": extracted.get(str(d.get("doc_id")), {}).get("visual_document") is True,
             }
             for d in docs
             if d.get("file_name")
@@ -625,12 +633,16 @@ def _evaluate_with_team2_and_team4(
     docs: list[dict[str, Any]],
     approved_clauses: list[dict[str, Any]],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
+    from integration.review_checks import blocked_result, input_problem, score_blockers
+    _ensure_sprint3_paths()
+    from policy_matching.adapters import document_key, normalize_case
+    problem = input_problem(case_row, docs, document_key)
+    if problem:
+        return None, None, problem
     raw_case = _build_team2_raw_case(case_row, docs)
     if raw_case is None:
         return None, None, "Clinical findings extraction has not completed for this case yet."
 
-    _ensure_sprint3_paths()
-    from policy_matching.adapters import document_key, normalize_case
     from policy_matching.engine import match_case
     from policy_matching.export import export_clinical_facts
     from admissibility_engine import calculate_admissibility_confidence
@@ -649,10 +661,28 @@ def _evaluate_with_team2_and_team4(
             if isinstance(text, str):
                 masked_index[document_key(fname)] = text
 
-    patient = normalize_case(raw_case)
-    raw_result = match_case(patient, approved_clauses, masked_index or None, sprint2_pkg)
-    team2_output = export_clinical_facts(raw_case, raw_result)
+    try:
+        patient = normalize_case(raw_case)
+        # The export needs only the inventory, not a copy of per-document clinical records.
+        for doc in raw_case["documents"]:
+            doc.pop("extraction", None)
+        raw_result = match_case(patient, approved_clauses, masked_index or None, sprint2_pkg)
+        team2_output = export_clinical_facts(raw_case, raw_result)
+    except (TypeError, ValueError, AttributeError, KeyError):
+        return None, None, "Invalid clinical data or policy format. Check matching inputs."
+    flags = score_blockers(team2_output)
+    if flags:
+        return blocked_result(team2_output, flags)
     team4_output = calculate_admissibility_confidence(team2_output)
+    package = team2_output["policy_verification"].get("package") or {}
+    if package.get("status") != "MATCHED" or package.get("completeness") not in {"COMPLETE", "KNOWN_REQUIREMENTS_MET"}:
+        team4_output["flags"].append("PACKAGE_REVIEW_REQUIRED")
+    if raw_result["overall_status"] == "CONFLICT_FOUND":
+        team4_output["flags"].append("CONFLICT_FOUND")
+    for item in raw_result.get("missing_evidence") or []:
+        status = item.get("requirement_status")
+        if status and "PACKAGE_" + status not in team4_output["flags"]:
+            team4_output["flags"].append("PACKAGE_" + status)
     return team2_output, team4_output, None
 
 
@@ -666,45 +696,46 @@ def _resolve_team2_and_team4(
     stored_team2 = audit.get("sprint3_team2") if isinstance(audit.get("sprint3_team2"), dict) else None
     stored_team4 = audit.get("sprint3_team4") if isinstance(audit.get("sprint3_team4"), dict) else None
 
-    stored_pv = (stored_team2 or {}).get("policy_verification") or {}
-    expected_clause_count = policy_meta.get("approved_clauses_count", len(team1_clauses))
-    clause_count_matches = stored_pv.get("approved_clauses_used") == expected_clause_count
-    stored_identity = audit.get("sprint3_policy_identity")
-    current_identity = _policy_identity_snapshot(policy_meta)
-    policy_identity_matches = (
-        stored_identity is not None and stored_identity == current_identity
-    )
-
-    if (
-        policy_meta.get("available", True)
-        and stored_team2 is not None
-        and stored_team4 is not None
-        and clause_count_matches
-        and policy_identity_matches
-        and _has_team1_2_4_results(
-            team2_output=stored_team2,
-            team4_output=stored_team4,
-            policy_meta=policy_meta,
-        )
-    ):
-        return stored_team2, stored_team4, None
-
     if not policy_meta.get("available", True):
-        return (
-            None,
-            None,
-            policy_meta.get("message")
-            or "Policy clauses are unavailable for this case.",
-        )
+        return None, None, policy_meta.get("message") or "Policy unavailable."
+    revision = review_revision(case_row, docs, team1_clauses, _policy_identity_snapshot(policy_meta))
+    if audit.get("sprint3_revision") != revision or not stored_team2 or not stored_team4:
+        return None, None, "Evaluation missing or out of date. Re-check completeness."
+    return stored_team2, stored_team4, None
 
-    if not team1_clauses and expected_clause_count:
-        team1_clauses, _ = _load_team1_clauses(case_row, include_clauses=True)
 
+def _published(sb, row, docs, clauses, meta):
+    matching, confidence, note = _resolve_team2_and_team4(row, docs, clauses, meta)
+    if note:
+        return None, None, note
+    revision = row["case_audit_summary"]["sprint3_revision"]
     try:
-        return _evaluate_with_team2_and_team4(case_row, docs, team1_clauses)
+        snapshots = sb.table("policy_match_results").select(
+            "case_id, case_number, match_payload").eq("case_id", str(row["case_id"])).execute().data or []
     except Exception as exc:
-        _log_retrieval_failure("case evaluation", exc)
-        return None, None, f"Evaluation pending: {type(exc).__name__}"
+        _log_retrieval_failure("evidence snapshot", exc)
+        return None, None, "Evidence storage unavailable. Retry the review."
+    if len(snapshots) != 1 or not consistent_payload(row, snapshots[0], revision):
+        return None, None, "Evidence snapshot missing or stale. Re-check completeness."
+    # A text score does not guarantee the reviewer can inspect the cited source.
+    from integration.evidence_service import has_inspectable_sources
+    if not has_inspectable_sources(snapshots[0]["match_payload"]):
+        confidence = {**confidence, "flags": [*(confidence.get("flags") or []), "SOURCE_PREVIEW_UNAVAILABLE"]}
+    if confidence.get("admissibility_confidence_score") is None:
+        note = "Review blocked: " + ", ".join(confidence.get("flags") or ["insufficient evidence"])
+    return matching, confidence, note
+
+
+def _conditional_write(sb, row, values):
+    from datetime import timezone
+    request = sb.table("claims_cases").update({
+        **values, "updated_at": datetime.now(timezone.utc).isoformat()
+    }).eq("case_id", str(row["case_id"])).eq("pipeline_stage", "COMPLETED")
+    if row.get("updated_at"):
+        request = request.eq("updated_at", row["updated_at"])
+    else:
+        request = request.is_("updated_at", "null")
+    return bool(request.execute().data)
 
 
 REVIEW_CASE_COLUMNS = "case_id,case_number,package_code,primary_diagnosis,requested_procedure,missing_mandatory_docs,admissibility_score,case_status,patient_pseudo_id,patient_gender,hospital_reg_no,doctor_reg_no,admission_date,discharge_date,claimed_amount,fraud_risk_score,fraud_flags,created_at,updated_at,pipeline_stage,total_documents,case_audit_summary,is_master_pii_purged,master_fhir_bundle_json,uploaded_by_reviewer_id,policy_document_id,policy_start_date,preauthorization_number,pre_existing_conditions"
@@ -746,37 +777,38 @@ def evaluate_and_persist_reviewer_results(
     if not policy_meta.get("available", True):
         return False
 
-    team2_output, team4_output, _ = _evaluate_with_team2_and_team4(case_row, docs, team1_clauses)
-    if not _has_team1_2_4_results(
-        team2_output=team2_output,
-        team4_output=team4_output,
-        policy_meta=policy_meta,
-    ):
-        return False
-
+    team2_output, team4_output, problem = _evaluate_with_team2_and_team4(case_row, docs, team1_clauses)
+    if not team2_output or not team4_output:
+        raise ValueError(problem or "Invalid review inputs.")
     audit = dict(case_row.get("case_audit_summary") or {})
+    revision = review_revision(case_row, docs, team1_clauses, _policy_identity_snapshot(policy_meta))
+    if audit.get("sprint3_revision") != revision:
+        supersede_decision(audit)
+    audit["sprint3_revision"] = revision
     audit["sprint3_team2"] = team2_output
     audit["sprint3_team4"] = team4_output
     policy_identity_snapshot = _policy_identity_snapshot(policy_meta)
     if policy_identity_snapshot is not None:
         audit["sprint3_policy_identity"] = policy_identity_snapshot
 
-    score = team4_output["admissibility_confidence_score"]
-    sb.table("claims_cases").update({
-        "case_audit_summary": audit,
-        "admissibility_score": score,
-    }).eq("case_id", str(case_id)).execute()
-
     from integration.evidence_service import upsert_policy_match_result
 
-    upsert_policy_match_result(
+    snapshot = upsert_policy_match_result(
         sb,
+        evaluation_id=revision,
         case_row=case_row,
         docs=docs,
         team2_output=team2_output,
         team4_output=team4_output,
         policy_meta=policy_meta,
     )
+    if not consistent_payload({**case_row, "case_audit_summary": audit}, snapshot, revision):
+        raise RuntimeError("Evidence storage did not confirm the current evaluation.")
+    if not _conditional_write(sb, case_row, {
+        "case_audit_summary": audit,
+        "admissibility_score": team4_output["admissibility_confidence_score"],
+    }):
+        raise RuntimeError("Case changed during publication. Re-check completeness.")
     return True
 
 
@@ -787,7 +819,7 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
             "case_id, case_number, patient_pseudo_id, hospital_reg_no, "
             "package_code, primary_diagnosis, requested_procedure, admission_date, "
             "admissibility_score, case_status, pipeline_stage, "
-            "total_documents, created_at, updated_at, case_audit_summary"
+            "discharge_date, total_documents, created_at, updated_at, case_audit_summary"
         )
         .order("created_at", desc=True)
     )
@@ -882,34 +914,32 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
                 except Exception as exc:
                     _log_retrieval_failure("case FHIR fallback retrieval", exc)
 
+        health = _evaluate_health(c, case_docs, case_jobs)
+        needs_revision = bool(health["pipeline_done"] and audit.get("sprint3_revision"))
         if identity and not identity_error:
+            context = audit.get("case_context")
+            pinned = context.get("policy_document_id") if isinstance(context, dict) else None
             cache_key = (
+                str(pinned or ""), needs_revision,
                 str(identity["insurer_name"]).lower(),
                 str(identity["product_name"]).lower(),
                 str(identity["policy_version"]).lower(),
                 identity["applicable_date"],
             )
             if cache_key not in policy_meta_cache:
-                policy_meta_cache[cache_key] = _load_team1_clauses(c, include_clauses=False)
+                policy_meta_cache[cache_key] = _load_team1_clauses(c, include_clauses=needs_revision)
             team1_clauses, policy_meta = policy_meta_cache[cache_key]
         else:
             team1_clauses, policy_meta = _load_team1_clauses(c, include_clauses=False)
 
-        health = _evaluate_health(c, case_docs, case_jobs)
         team2_out = None
         team4_out = None
+        note = health["failure_reason"] or health["pending_reason"]
         if health["pipeline_done"]:
-            stored_team2 = audit.get("sprint3_team2") if isinstance(audit.get("sprint3_team2"), dict) else None
-            stored_team4 = audit.get("sprint3_team4") if isinstance(audit.get("sprint3_team4"), dict) else None
-            needs_live_eval = policy_meta.get("available", True) and (
-                stored_team2 is None
-                or stored_team4 is None
-                or (stored_team2.get("policy_verification") or {}).get("approved_clauses_used")
-                != policy_meta.get("approved_clauses_count")
-                or audit.get("sprint3_policy_identity") != _policy_identity_snapshot(policy_meta)
-            )
-            if needs_live_eval and "master_fhir_bundle_json" not in c:
-                try:
+            # Validate published cases against the same inputs as the detail
+            # endpoint. Never recompute a live score independently of its evidence.
+            if needs_revision and policy_meta.get("available"):
+                if "master_fhir_bundle_json" not in c:
                     fhir_rows = (
                         sb.table("claims_cases")
                         .select("master_fhir_bundle_json")
@@ -918,21 +948,17 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
                         .data
                         or []
                     )
-                    if fhir_rows:
+                    if len(fhir_rows) == 1:
                         c = {**c, "master_fhir_bundle_json": fhir_rows[0].get("master_fhir_bundle_json")}
-                    ocr_rows = (
-                        sb.table("claim_documents")
-                        .select("doc_id, case_id, file_name, processing_status, redacted_ocr_json")
-                        .eq("case_id", cid)
-                        .execute()
-                        .data
-                        or []
-                    )
-                    if ocr_rows:
-                        case_docs = ocr_rows
-                except Exception as exc:
-                    _log_retrieval_failure("case live-eval payload retrieval", exc)
-            team2_out, team4_out, _ = _resolve_team2_and_team4(c, case_docs, team1_clauses, policy_meta)
+                case_docs = (
+                    sb.table("claim_documents")
+                    .select("doc_id, case_id, file_name, document_type, processing_status, redacted_ocr_json")
+                    .eq("case_id", cid)
+                    .execute()
+                    .data
+                    or []
+                )
+            team2_out, team4_out, note = _published(sb, c, case_docs, team1_clauses, policy_meta)
 
         has_ready_results = health["pipeline_done"] and _has_team1_2_4_results(
             team2_output=team2_out,
@@ -944,6 +970,8 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
             reviewer_status = REVIEWER_STATUS_FAILED
         elif has_ready_results:
             reviewer_status = REVIEWER_STATUS_READY
+        elif health["pipeline_done"]:
+            reviewer_status = "REVIEW_BLOCKED"
         else:
             reviewer_status = REVIEWER_STATUS_PROCESSING
 
@@ -952,6 +980,7 @@ def list_reviewer_cases(sb, *, limit: int = 100) -> list[dict[str, Any]]:
         identity = _resolve_insurer_and_hospital(c, policy_meta=policy_meta)
 
         items.append({
+            "evaluation_note": note,
             "case_id": cid,
             "case_number": c.get("case_number"),
             "patient_pseudo_id": c.get("patient_pseudo_id"),
@@ -1033,8 +1062,8 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
         reviewer_status = REVIEWER_STATUS_PROCESSING
         eval_note = health["pending_reason"]
     else:
-        team2_output, team4_output, eval_note = _resolve_team2_and_team4(
-            case_row,
+        team2_output, team4_output, eval_note = _published(
+            sb, case_row,
             docs,
             team1_clauses,
             policy_meta,
@@ -1046,9 +1075,7 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
         ):
             reviewer_status = REVIEWER_STATUS_READY
         else:
-            reviewer_status = REVIEWER_STATUS_PROCESSING
-            team2_output = None
-            team4_output = None
+            reviewer_status = "REVIEW_BLOCKED"
             if not eval_note:
                 eval_note = "Waiting for Team 1, Team 2, and Team 4 evaluation results."
 
@@ -1063,12 +1090,12 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
 
     diagnoses_list = [
         d.get("name")
-        for d in (bundle.get("diagnoses") or [])
+        for d in (bundle["diagnoses"] if isinstance(bundle.get("diagnoses"), list) else [])
         if isinstance(d, dict) and d.get("name")
     ]
     procedures_list = [
         p.get("name")
-        for p in (bundle.get("procedures") or [])
+        for p in (bundle["procedures"] if isinstance(bundle.get("procedures"), list) else [])
         if isinstance(p, dict) and p.get("name")
     ]
     if not diagnoses_list and isinstance(sprint2_info.get("diagnoses"), list):
@@ -1081,6 +1108,7 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
     identity = _resolve_insurer_and_hospital(case_row, policy_meta=policy_meta)
 
     return {
+        "evaluation_id": audit.get("sprint3_revision") if team2_output else None,
         "case": {
             "case_id": str(case_row.get("case_id") or ""),
             "case_number": case_row.get("case_number"),
@@ -1130,7 +1158,7 @@ def get_reviewer_case_detail(sb, case_id: str) -> dict[str, Any] | None:
         "team2_matching": team2_output,
         "team4_confidence": team4_output,
         "rfi": rfi_row,
-        "reviewer_decision": reviewer_decision,
+        "reviewer_decision": reviewer_decision if team2_output else None,
         "documents": [
             {
                 "doc_id": str(d.get("doc_id") or ""),
@@ -1156,6 +1184,7 @@ def record_reviewer_decision(
     reason: str,
     remarks: str = "",
     reviewer,
+    evaluation_id: str = "",
 ) -> dict[str, Any]:
     """Record a reviewer recommendation against claims_cases without altering claim outcome."""
     from datetime import datetime, timezone
@@ -1198,8 +1227,20 @@ def record_reviewer_decision(
             "A reviewer decision has already been recorded for this case.",
         )
 
+    detail = get_reviewer_case_detail(sb, case_id)
+    if (not detail or not evaluation_id or evaluation_id != detail["evaluation_id"]
+            or evaluation_id != audit.get("sprint3_revision")
+            or detail["case"]["case_status"] != REVIEWER_STATUS_READY):
+        raise ReviewerDecisionError(409, "REVIEW_NOT_CURRENT", "Refresh and wait for a current evaluation.")
+    pv = detail["team2_matching"]["policy_verification"]
+    if normalized_decision == "RECOMMEND_APPROVAL" and (
+            pv["overall_status"] != "SUPPORTS_COVERAGE" or pv.get("missing_evidence")
+            or pv.get("mismatches") or detail["team4_confidence"].get("flags")):
+        raise ReviewerDecisionError(409, "UNRESOLVED_EVIDENCE", "Resolve conflicts and missing evidence before approval.")
+
     submitted_at = datetime.now(timezone.utc).isoformat()
     record = {
+        "evaluation_id": evaluation_id,
         "decision": normalized_decision,
         "decision_label": REVIEWER_DECISION_CHOICES[normalized_decision],
         "reason": cleaned_reason,
@@ -1213,10 +1254,8 @@ def record_reviewer_decision(
     }
 
     audit["reviewer_decision"] = record
-    sb.table("claims_cases").update({
-        "case_audit_summary": audit,
-        "updated_at": submitted_at,
-    }).eq("case_id", str(case_id)).execute()
+    if not _conditional_write(sb, case_row, {"case_audit_summary": audit}):
+        raise ReviewerDecisionError(409, "REVIEW_CHANGED", "The case changed. Refresh before submitting.")
 
     try:
         from uploader.repository import log_audit
@@ -1356,10 +1395,10 @@ def get_reviewer_masked_page_image(
         raise MaskedPreviewError(404, "MASKED_IMAGE_UNAVAILABLE", "Masked document data is not available.")
 
     pages = redacted.get("pages") or []
-    page_entry = next(
-        (pg for pg in pages if _page_entry_number(pg) == int(page_number)),
-        None,
-    )
+    candidates = [pg for pg in pages if _page_entry_number(pg) == int(page_number)]
+    if len(candidates) > 1:
+        raise MaskedPreviewError(409, "AMBIGUOUS_PAGE", "Reprocess duplicate page numbers.")
+    page_entry = candidates[0] if candidates else None
     if page_entry is None:
         raise MaskedPreviewError(404, "PAGE_NOT_FOUND", "Requested page was not found.")
 

@@ -262,7 +262,32 @@ class ReviewerDashboardAPITests(TestCase):
         self.assertEqual(coord_client.get("/api/reviewer/cases/").status_code, 403)
         self.assertEqual(coord_client.get(f"/api/reviewer/cases/{self.case_id}/").status_code, 403)
 
+    def test_stale_approval_failed_publication_and_retry(self):
+        from integration.reviewer_service import evaluate_and_persist_reviewer_results as publish
+        from integration.reviewer_service import get_reviewer_case_detail as detail
+        state = _StatefulSupabase()
+        state.tables.update(self.sb.tables)
+        self.assertTrue(publish(state, self.case_id))
+        first = detail(state, self.case_id)["evaluation_id"]
+        self.assertTrue(first)
+        clause = PolicyClause.objects.get(clause_number="3.4")
+        clause.exact_text = "Revised: " + clause.exact_text
+        clause.save(update_fields=["exact_text"])
+        self.assertIsNone(detail(state, self.case_id)["evaluation_id"])
+        with patch("integration.evidence_service.upsert_policy_match_result", return_value={}):
+            with self.assertRaises(RuntimeError):
+                publish(state, self.case_id)
+        self.assertEqual(state.tables["claims_cases"][0]["case_audit_summary"]["sprint3_revision"], first)
+        self.assertTrue(publish(state, self.case_id))
+        self.assertNotEqual(detail(state, self.case_id)["evaluation_id"], first)
+        self.assertEqual(len(state.tables["policy_match_results"]), 1)
+
     def test_reviewer_can_fetch_cases_and_team1_team2_team4_detail(self):
+        from integration.reviewer_service import evaluate_and_persist_reviewer_results
+        state = _StatefulSupabase()
+        state.tables.update(self.sb.tables)
+        self.sb = state
+        self.assertTrue(evaluate_and_persist_reviewer_results(self.sb, self.case_id))
         client = APIClient()
         client.force_authenticate(user=self.reviewer)
         with patch("rfi_api.views.get_primary_client", return_value=self.sb):
@@ -397,7 +422,7 @@ class ReviewerDashboardAPITests(TestCase):
         self.assertIsNone(detail.data["team4_confidence"])
         self.assertIn("policy identity", detail.data["evaluation_note"].lower())
         by_number = {c["case_number"]: c for c in listing.data["cases"]}
-        self.assertEqual(by_number["NO-POLICY-IDENTITY"]["case_status"], "PROCESSING")
+        self.assertEqual(by_number["NO-POLICY-IDENTITY"]["case_status"], "REVIEW_BLOCKED")
         self.assertIsNone(by_number["NO-POLICY-IDENTITY"]["policy_verification_status"])
 
     def test_policy_identity_date_mismatch_and_ambiguity_fail_closed(self):
@@ -562,6 +587,10 @@ class _StatefulQuery:
     def order(self, *_a, **_kw):
         return self
 
+    def is_(self, col, val):
+        assert val == "null"
+        return self.eq(col, None)
+
     def _matches(self, row):
         return all(str(row.get(col)) == val for col, val in self._filters)
 
@@ -684,6 +713,23 @@ class CoordinatorToReviewerEndToEndTests(TestCase):
     def _pdf_upload(self, name="Discharge_Summary.pdf"):
         return SimpleUploadedFile(name, b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n", content_type="application/pdf")
 
+    def test_assignment_is_scoped_to_one_effective_document(self):
+        from uploader.services import _build_case_context_updates, UploaderError
+        from integration.reviewer_service import _load_team1_clauses
+        def submit(**changes):
+            selection = dict(product_name="Elevate", policy_version="v1", applicable_date="2026-12-01")
+            return _build_case_context_updates(None, coordinator_org=None, insurer_name="Star Health",
+                                               policy_selection={**selection, **changes})
+        audit = submit()
+        clauses, meta = _load_team1_clauses({"case_audit_summary": audit})
+        self.assertEqual(len(clauses), 1)
+        self.assertEqual(meta["document_id"], audit["case_context"]["policy_document_id"])
+        for invalid in ({"policy_version": "unknown"}, {"applicable_date": "2023-01-01"}):
+            with self.assertRaises(UploaderError):
+                submit(**invalid)
+        audit["case_context"]["policy_document_id"] = "other"
+        self.assertFalse(_load_team1_clauses({"case_audit_summary": audit})[1]["available"])
+
     def test_coordinator_upload_appears_processing_then_ready_for_review_and_handles_subsequent_upload(self):
         from uploader.job_queue import process_pending_jobs
 
@@ -697,7 +743,9 @@ class CoordinatorToReviewerEndToEndTests(TestCase):
              patch("uploader.views._spawn_local_worker_if_enabled"):
             upload_resp = coord_client.post(
                 "/api/uploader/cases/upload/",
-                {"case_number": "GH-E2E-101", "patient_pseudo_id": "PAT-E2E", "files": [self._pdf_upload()]},
+                {"case_number": "GH-E2E-101", "patient_pseudo_id": "PAT-E2E",
+                 "insurer_name": "Star Health", "product_name": "Elevate",
+                 "policy_version": "v1", "applicable_date": "2026-12-01", "files": [self._pdf_upload()]},
                 format="multipart",
             )
 
@@ -744,16 +792,6 @@ class CoordinatorToReviewerEndToEndTests(TestCase):
                 c["pipeline_stage"] = "COMPLETED"
                 c["admission_date"] = "2026-12-01"
                 c["discharge_date"] = "2026-12-03"
-                case_audit = dict(c.get("case_audit_summary") or {})
-                case_context = dict(case_audit.get("case_context") or {})
-                case_context.update({
-                    "insurer_name": "Star Health",
-                    "product_name": "Elevate",
-                    "policy_version": "v1",
-                    "applicable_date": "2026-12-01",
-                })
-                case_audit["case_context"] = case_context
-                c["case_audit_summary"] = case_audit
                 c["master_fhir_bundle_json"] = {
                     "admission_date": "2026-12-01",
                     "discharge_date": "2026-12-03",
@@ -862,7 +900,8 @@ class CoordinatorToReviewerEndToEndTests(TestCase):
         self.assertEqual(partial_detail.data["case"]["case_status"], "PROCESSING")
         self.assertIsNone(partial_detail.data["team4_confidence"])
         self.assertEqual(failed_detail.data["case"]["case_status"], "PROCESSING_FAILED")
-        self.assertIn("Unreadable PDF stream", failed_detail.data["evaluation_note"])
+        self.assertIn("failed", failed_detail.data["evaluation_note"].lower())
+        self.assertNotIn("Unreadable PDF stream", failed_detail.data["evaluation_note"])
         self.assertIsNone(failed_detail.data["team4_confidence"])
 
     def test_reviewer_case_detail_and_decision_persistence_and_rbac(self):
@@ -940,19 +979,32 @@ class CoordinatorToReviewerEndToEndTests(TestCase):
             )
             self.assertEqual(short_reason.status_code, 400)
 
-            # Successful recommendation submission
+            from integration.reviewer_service import evaluate_and_persist_reviewer_results
+            self.assertTrue(evaluate_and_persist_reviewer_results(self.sb, ready_case_id))
+            revision = self.sb.tables["claims_cases"][0]["case_audit_summary"]["sprint3_revision"]
+            stale = rev_client.post(f"/api/reviewer/cases/{ready_case_id}/decision/",
+                                    {"decision": "RECOMMEND_APPROVAL", "reason": "Prior version of case.",
+                                     "evaluation_id": "old"}, format="json")
+            self.assertEqual(stale.status_code, 409)
+            # Text-only records can be scored but lack inspectable page geometry.
+            unsafe = rev_client.post(f"/api/reviewer/cases/{ready_case_id}/decision/",
+                                     {"decision": "RECOMMEND_APPROVAL", "reason": "Unverified approval.",
+                                      "evaluation_id": revision}, format="json")
+            self.assertEqual(unsafe.status_code, 409)
+            # A request for supporting information is still allowed.
             submit_resp = rev_client.post(
                 f"/api/reviewer/cases/{ready_case_id}/decision/",
                 {
-                    "decision": "RECOMMEND_APPROVAL",
-                    "reason": "Covered under Clause 3.4 with consistent discharge summary findings.",
+                    "decision": "REQUEST_ADDITIONAL_INFO",
+                    "evaluation_id": revision,
+                    "reason": "Please supply the masked page for review.",
                     "remarks": "Verified diagnosis and hospital admission dates.",
                 },
                 format="json",
             )
             self.assertEqual(submit_resp.status_code, 201)
             rec = submit_resp.data["reviewer_decision"]
-            self.assertEqual(rec["decision"], "RECOMMEND_APPROVAL")
+            self.assertEqual(rec["decision"], "REQUEST_ADDITIONAL_INFO")
             self.assertEqual(rec["reviewer_id"], self.reviewer.reviewer_id)
             self.assertEqual(rec["reviewer_name"], "Asha Reviewer")
 
@@ -976,7 +1028,7 @@ class CoordinatorToReviewerEndToEndTests(TestCase):
             self.assertIsNone(detail_resp.data["case"]["sum_insured"])
             self.assertEqual(detail_resp.data["policy"]["insurer"], "Star Health")
             self.assertEqual(detail_resp.data["policy"]["categories"], ["COVERAGE"])
-            self.assertEqual(detail_resp.data["reviewer_decision"]["decision"], "RECOMMEND_APPROVAL")
+            self.assertEqual(detail_resp.data["reviewer_decision"]["decision"], "REQUEST_ADDITIONAL_INFO")
             self.assertEqual(detail_resp.data["reviewer_decision"]["remarks"], "Verified diagnosis and hospital admission dates.")
 
     def test_insurer_and_hospital_mapping_separation(self):
@@ -1963,11 +2015,16 @@ class EvidencePayloadIntegrationTests(TestCase):
         self.assertNotEqual(inserted["match_id"], existing_match_id)
         self.assertEqual(len(sb.tables["policy_match_results"]), 2)
 
-        # Evidence API returns adapter-compatible payload
+        # An unversioned legacy snapshot is not a current reviewer result.
         client = APIClient()
         client.force_authenticate(user=self.reviewer)
         with patch("rfi_api.views.get_primary_client", return_value=sb):
-            resp = client.get(f"/api/cases/{self.case_number}/evidence/")
+            url = f"/api/cases/{self.case_number}/evidence/"
+            detail = {"evaluation_id": "published", "case": {"case_number": self.case_number}}
+            with patch("rfi_api.views.get_reviewer_case_detail", return_value=detail):
+                self.assertEqual(client.get(url).status_code, 409)
+                sb.tables["policy_match_results"][0]["match_payload"]["evaluation_id"] = "published"
+                resp = client.get(url)
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data["schema_version"], "1.0")
         self.assertEqual(resp.data["case_number"], self.case_number)
@@ -2393,7 +2450,7 @@ class EvidencePayloadIntegrationTests(TestCase):
             )
         )
 
-    def test_duplicate_normalized_filenames_resolve_to_first_document(self):
+    def test_duplicate_normalized_filenames_require_explicit_document_id(self):
         import copy
 
         second_doc_id = str(uuid.uuid4())
@@ -2458,12 +2515,10 @@ class EvidencePayloadIntegrationTests(TestCase):
         self.assertEqual(payload["documents"][1]["pages"][0]["masked_image_url"], second_url)
 
         citations = payload["clinical_facts"][0]["citations"]
-        # Filename-only citation follows Team 2's first-document selection, not the later duplicate.
-        self.assertEqual(citations[0]["document_id"], self.doc_id)
-        self.assertEqual(citations[0]["page_url"], first_url)
-        self.assertNotEqual(citations[0]["page_url"], second_url)
-        self.assertEqual(len(citations[0]["regions"]), 1)
-        self.assertEqual(citations[0]["regions"][0]["block_id"], 10)
+        # An ambiguous filename must not highlight a different document.
+        self.assertIsNone(citations[0]["document_id"])
+        self.assertIsNone(citations[0]["page_url"])
+        self.assertEqual(citations[0]["regions"], [])
         # An explicit document_id still resolves that exact document.
         self.assertEqual(citations[1]["document_id"], second_doc_id)
         self.assertEqual(citations[1]["page_url"], second_url)
@@ -2727,6 +2782,10 @@ class EvidencePayloadIntegrationTests(TestCase):
             team4_output=self.team4_output,
         )
         existing_payload = copy.deepcopy(initial)
+        empty = build_policy_match_payload(case_row=self.case_row, docs=[],
+                                           team2_output={"clinical_facts": []}, existing_payload=initial)
+        self.assertEqual(empty["documents"], [])
+        self.assertEqual(empty["clinical_facts"], [])
         unavailable_team2 = {"case_number": self.case_number}
 
         absent_docs = build_policy_match_payload(

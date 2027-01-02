@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { FileText } from 'lucide-react'
 import { listSampleReviewerCases } from '../../../mocks/reviewerSampleData'
 import { fetchReviewerCases } from '../../../services/reviewerService'
+import MaskedDocumentViewer from '../components/MaskedDocumentViewer'
 import AvailableDocuments from '../components/AvailableDocuments'
 import CaseSelector from '../components/CaseSelector'
 import ClinicalFacts from '../components/ClinicalFacts'
@@ -24,12 +25,13 @@ const IS_DEV_SAMPLE_MODE =
   Boolean(import.meta.env?.DEV) &&
   String(import.meta.env?.VITE_REVIEWER_SAMPLE_MODE || '').toLowerCase() === 'true'
 
-export default function EvidenceCitationsPage({ caseNumber: propCaseNumber }) {
+export default function EvidenceCitationsPage({ caseNumber: propCaseNumber, caseId, evaluationId }) {
   const [searchParams] = useSearchParams()
   const queryCaseNumber = String(searchParams.get('case') || '').trim()
   const [resolvedCaseNumber, setResolvedCaseNumber] = useState(
     propCaseNumber || queryCaseNumber || '',
   )
+  const [selectedCitation, selectCitation] = useState(null)
   const [evidence, setEvidence] = useState(null)
   const [selectedFactId, setSelectedFactId] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -84,9 +86,10 @@ export default function EvidenceCitationsPage({ caseNumber: propCaseNumber }) {
       }
 
       setLoading(true)
+      selectCitation(null)
       setError('')
       try {
-        const result = await getEvidenceByCase(caseNumber)
+        const result = await getEvidenceByCase(caseNumber, caseId, evaluationId)
         if (!active) return
         setEvidence(result)
         const firstFactId = result?.clinical_facts?.[0]?.fact_id || null
@@ -105,11 +108,17 @@ export default function EvidenceCitationsPage({ caseNumber: propCaseNumber }) {
     return () => {
       active = false
     }
-  }, [caseNumber])
+  }, [caseNumber, caseId, evaluationId])
 
-  const facts = Array.isArray(evidence?.clinical_facts) ? evidence.clinical_facts : []
-  const documents = Array.isArray(evidence?.documents) ? evidence.documents : []
+  const current = evidence?.case_number === caseNumber && (!evaluationId || evaluationId === evidence?.evaluation_id)
+  const facts = current && Array.isArray(evidence?.clinical_facts) ? evidence.clinical_facts : []
+  const documents = current && Array.isArray(evidence?.documents) ? evidence.documents : []
   const selectedFact = facts.find((f) => f.fact_id === selectedFactId) || facts[0] || null
+
+  const links = selectedFact?.citations || []
+  const citation = links.find((c) => c.citation_id === selectedCitation && c.navigable) ||
+    links.find((c) => c.navigable)
+  const source = documents.find((d) => d.document_id === citation?.document_id)
 
   return (
     <article className="card ec-root" aria-labelledby="ec-main-heading">
@@ -129,12 +138,12 @@ export default function EvidenceCitationsPage({ caseNumber: propCaseNumber }) {
             </div>
             <p className="text-xs text-slate-600 mt-0.5">
               Case Number: <strong>{caseNumber || 'Not available'}</strong>
-              {evidence?.hospital ? ` · Hospital: ${evidence.hospital}` : ''}
+              {current && evidence?.hospital ? ` · Hospital: ${evidence.hospital}` : ''}
             </p>
           </div>
         </div>
 
-        <CaseSelector currentCaseNumber={caseNumber} />
+        {!propCaseNumber && <CaseSelector currentCaseNumber={caseNumber} />}
       </div>
 
       {!caseNumber ? (
@@ -156,12 +165,23 @@ export default function EvidenceCitationsPage({ caseNumber: propCaseNumber }) {
           <EvidenceWarningBanner warnings={evidence.warnings} />
 
           <section aria-label="Clinical facts and evidence citations" className="ec-two-col">
-            <ClinicalFacts
+            <div className="min-w-0 space-y-3">
+              <ClinicalFacts
               facts={facts}
               selectedFactId={selectedFact?.fact_id || null}
-              onSelectFact={setSelectedFactId}
+              onSelectFact={(id) => { setSelectedFactId(id); selectCitation(null) }}
             />
-            <EvidenceCitations fact={selectedFact} />
+              <EvidenceCitations fact={selectedFact} onPreview={selectCitation} />
+            </div>
+            <div className="min-w-0">
+              {source && citation ? (
+                <MaskedDocumentViewer
+                  key={`${caseNumber}:${selectedFact.fact_id}:${citation.citation_id}`}
+                  documentItem={source} caseNumber={caseNumber}
+                  initialPageNumber={citation.page_number} activeCitation={citation}
+                />
+              ) : <EvidenceEmptyState title="No released page for this finding" description="Check the citation details or select another finding." />}
+            </div>
           </section>
 
           <section aria-label="Available masked documents">

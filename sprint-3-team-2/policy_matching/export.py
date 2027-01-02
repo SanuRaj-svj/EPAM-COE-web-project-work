@@ -84,7 +84,7 @@ def _from_summary(raw_case, result):
     facts = []
     for number, finding in enumerate(result["findings"], start=1):
         citations = [
-            {key: entry[key] for key in ("file_name", "page_number", "quote")} | _checks(entry)
+            {key: entry[key] for key in ("file_name", "page_number", "quote", "document_id") if key in entry} | _checks(entry)
             for entry in finding["evidence"]
         ]
         facts.append(
@@ -98,7 +98,7 @@ def _from_summary(raw_case, result):
             }
         )
     output = {"case_number": result["case_id"]}
-    for key in ("admission_date", "discharge_date"):
+    for key in ("admission_date", "discharge_date", "hospital"):
         if raw_case.get(key):
             output[key] = raw_case[key]
     output["clinical_facts"] = facts

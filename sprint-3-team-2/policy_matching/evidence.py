@@ -118,7 +118,8 @@ def document_mismatches(patient, masked_index):
                 }
             )
         text = masked_index.get(document_key(name))
-        if text is not None and not text.strip():
+        info = (patient.get("document_info") or {}).get(document_key(name), {})
+        if text is not None and not text.strip() and not info.get("visual_document"):
             mismatches.append({"item": name, "detail": "The document has no readable text."})
     return mismatches
 

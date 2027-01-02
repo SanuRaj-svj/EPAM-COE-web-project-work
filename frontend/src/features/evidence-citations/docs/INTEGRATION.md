@@ -51,8 +51,9 @@ Only two existing host files were touched:
 - `CaseSelector.jsx` loads reviewer cases via `fetchReviewerCases()` (or `listSampleReviewerCases()` when `VITE_REVIEWER_SAMPLE_MODE=true`), maps `case_number` to `case_id`, and navigates to `/reviewer/cases/{case_id}?section=citations` so Team 5's route and Team 3's view stay synchronized.
 - New-tab viewer URLs pass `?case={case_number}&page={page}&citation={citation_id}` in the query string so fresh browser tabs can fetch case evidence independently.
 
-## 4. Environment Configuration (`VITE_EVIDENCE_DATA_MODE`)
+## 4. Environment
 
-- `mock` *(default)*: Loads local fixtures (`P01-DEMO-001.json`, `P01-DEMO-002.json`) with synthetic masked page SVG data URLs.
-- `api`: Calls `GET /api/cases/{case_number}/evidence/` via `apiRequest` (authenticated cookie/CSRF flow).
-- `supabase`: Optional read from `policy_match_results` (`select=case_number,match_payload`) using `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (never a service-role key).
+Use the authenticated Django endpoint by default. Only development builds with
+VITE_REVIEWER_SAMPLE_MODE=true use fixtures. Direct browser database reads and
+VITE_EVIDENCE_DATA_MODE are retired. Re-check pre-migration cases to publish their
+evaluation_id. Access to masked pages still requires the reviewer session.

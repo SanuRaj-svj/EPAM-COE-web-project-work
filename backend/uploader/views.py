@@ -502,6 +502,10 @@ class CaseUploadView(BaseUploaderAPIView):
                 organization_type=vals.get("organization_type", ""),
                 insurer_name=vals.get("insurer_name", ""),
                 hospital_name=vals.get("hospital_name", ""),
+                policy_selection={
+                    k: str(vals[k]) for k in ("product_name", "policy_version", "applicable_date", "policy_start_date")
+                    if k in vals
+                },
                 hospital_reg_no=vals.get("hospital_reg_no", ""),
                 replace_existing=vals.get("replace", False),
                 enqueue_jobs=True,

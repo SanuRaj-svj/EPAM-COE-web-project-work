@@ -52,11 +52,12 @@ def package_summary(package):
             }
         )
     for requirement in completeness.get("requirements") or []:
-        if requirement.get("status") == "MISSING":
+        if requirement.get("status") in {"MISSING", "EXPIRED", "NEEDS_REVIEW"}:
             missing.append(
                 {
                     "item": requirement.get("document_name"),
                     "why": requirement.get("reason") or "Missing from the case documents.",
+                    "requirement_status": requirement["status"],
                     "source": "sprint2_package",
                     "reference": requirement.get("source_reference"),
                 }
